@@ -2,12 +2,26 @@
 
 ## Code & content
 
-INTAKE is an original project. All code, low-poly geometry, level layouts, UI, and synthesized audio in this repository were created for this project.
+**LOWTIDE** is an original project built on the INTAKE universe. The expanded
+island terrain, bunker community and its residents, cave network, abandoned
+camps, nightly siege systems, survival and crafting loops, bunker management UI,
+wreck, outpost, ruins, lighthouse, and new props were created for this build. The
+INTAKE cast and creature models — Tokar, Vera, the Crawlers, the Tenants, and the
+Broodmother — along with the palette, cel-shaded toon treatment, and the original
+story build were created for INTAKE and are reused here by design.
+
+The bunker interior, market, workshop, clinic, larder, generator, air vent, and
+sliding blast door are new geometry built for LOWTIDE. The cave stalagmites,
+crystals, bone nests, jumpscare overlay, and camp caches are likewise new. The
+Broodmother is the INTAKE brood-rat model scaled up and made unkillable for the
+night siege.
+
 
 ## Third-party
 
 - **Three.js** — MIT License — <https://threejs.org/>  
   Vendored at `vendor/three.module.js`.
+
 - **Real sound recordings** — bundled in `audio/`:
   - “Demonic Woman Scream” by **nick121087** — CC0 — <https://freesound.org/s/333832/>
   - “Male Screams [1]” by **marc3122** — CC0 — <https://freesound.org/s/556976/>
@@ -22,13 +36,23 @@ INTAKE is an original project. All code, low-poly geometry, level layouts, UI, a
   - “Gunshots 8” by **aradlaw** — public domain, via PDSounds / Wikimedia Commons — <https://commons.wikimedia.org/wiki/File:Gunshots_8.ogg>
   - “Door handle creaking” by **stephan** — public domain, via PDSounds / Wikimedia Commons — <https://commons.wikimedia.org/wiki/File:Door_handle_creaking.ogg>
 
-All recordings are used under their respective CC0/public-domain terms. The ambient drone, player footsteps mix, weapon tail, and mechanical sounds are synthesized at runtime as fallbacks and layered design elements.
+  LOWTIDE uses the scream, growl, breathing, rat, and door recordings, layered
+  with synthesized wind, surf, rain, fire, footsteps, wildlife, weapons, and
+  creature fallbacks. The remaining recordings are retained from INTAKE.
+
+All recordings are used under their respective CC0/public-domain terms.
 
 ## Inspiration
 
-- **Fury Foot** — visual reference for flat-shaded low-poly geometry, chunky silhouettes, and first-person presentation. No assets, code, maps, characters, HUD, or mechanics are copied.
-- **Metro 2033** — tonal reference for underground survival horror, scarce resources, and suffocating atmosphere. No assets or story content are copied.
+- **Fury Foot** — visual reference for flat-shaded low-poly geometry, chunky
+  silhouettes, and first-person presentation. No assets, code, maps, characters,
+  HUD, or mechanics are copied.
+- **Metro 2033** — tonal reference for scarcity and claustrophobia. No assets or
+  story content are copied.
+- **INTAKE** — the original project whose characters, creatures, and visual
+  language this game continues.
 
 ## Content warning
 
-Contains sudden loud sounds, flashing lights, claustrophobic spaces, psychological horror, family tragedy, child peril, character death, stylized violence, and corpses. No gore.
+Contains sudden loud sounds, darkness, psychological horror, claustrophobic
+spaces, stylized violence, corpses, and creatures. No gore.

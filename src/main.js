@@ -1,3009 +1,3927 @@
 import * as THREE from "three";
+import { createWorld } from "./world.js?v=34";
+import { UI, RECIPES, SHOP_ITEMS, BUNKER_ACTIONS } from "./ui.js?v=34";
 import { AudioEngine } from "./audio.js?v=34";
-import { UI } from "./ui.js?v=34";
-import {
-  buildDiningRoom,
-  buildCrawlspace,
-  buildPrologueBunker,
-  buildCarRide,
-  buildKryl,
-  buildVent,
-  makePistol,
-  makeShotgun,
-  makeRifle,
-  makeCrawler,
-  toonMat,
-  addGlow,
-  glowTexture,
-} from "./world.js?v=34";
-import {
-  buildDeadRail,
-  buildZarya,
-  buildWarren,
-  buildFlooded,
-  buildFan,
-  buildSafeRoom,
-  buildLair,
-  buildLastCrawl,
-  buildNest,
-  buildVisionScene,
-  buildTitleScene,
-  buildWarrenMaze,
-  buildFloodedMaze,
-  buildLairMaze,
-} from "./levels.js?v=34";
+import { makeCrawler, makeTenant, makeHatchet, makeSpear, makeBroodmother, makeScareHead, toonMat } from "./models.js?v=34";
+
+// ---------------------------------------------------------------------------
+// Renderer
+// ---------------------------------------------------------------------------
 
 const canvas = document.getElementById("c");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", preserveDrawingBuffer: true });
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.55;
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
 renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NoToneMapping;
-renderer.toneMappingExposure = 1.0;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x030505);
-
-const camera = new THREE.PerspectiveCamera(76, window.innerWidth / window.innerHeight, 0.06, 90);
+const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.06, 1600);
 camera.rotation.order = "YXZ";
 scene.add(camera);
+const lampLight = new THREE.PointLight(0xffa45a, 0, 17, 1.55);
+lampLight.position.set(0, -0.12, -0.35);
+lampLight.castShadow = false;
+camera.add(lampLight);
 
-const ambient = new THREE.AmbientLight(0x33423a, 0.45);
-scene.add(ambient);
-
-const flashTarget = new THREE.Object3D();
-flashTarget.position.set(0, 0, -1);
-camera.add(flashTarget);
-const flashlight = new THREE.SpotLight(0xffd9a6, 0, 26, Math.PI * 0.33, 0.5, 0.35);
-flashlight.position.set(0.08, -0.05, 0);
-flashlight.target = flashTarget;
-camera.add(flashlight);
-flashTarget.position.set(0, -0.35, -1);
-
-const headlamp = new THREE.PointLight(0xffd9a6, 0, 7, 1.5);
-headlamp.position.set(0.08, 0.02, 0);
-camera.add(headlamp);
-
-const weapon = new THREE.Group();
-weapon.position.set(0.34, -0.38, -0.82);
-weapon.rotation.set(0.02, -0.22, -0.02);
-weapon.scale.setScalar(0.45);
-const weaponModels = {
-  pistol: makePistol(),
-  shotgun: makeShotgun(),
-  rifle: makeRifle(),
-};
-for (const model of Object.values(weaponModels)) {
-  model.visible = false;
-  weapon.add(model);
-}
-weaponModels.pistol.visible = true;
-const glove = new THREE.Mesh(
-  new THREE.BoxGeometry(0.16, 0.14, 0.24),
-  toonMat(0x202723)
-);
-glove.position.set(-0.04, -0.11, 0.13);
-glove.rotation.x = -0.18;
-weapon.add(glove);
-weapon.visible = false;
-camera.add(weapon);
-
-const muzzle = new THREE.PointLight(0xffd49a, 0, 5, 2);
-muzzle.position.set(0.31, -0.18, -0.98);
-camera.add(muzzle);
-
+const world = createWorld(scene);
 const audio = new AudioEngine();
-const ui = new UI();
-const clock = new THREE.Clock();
-const keys = new Set();
-const raycaster = new THREE.Raycaster();
 
-let state = "title";
-let world = null;
-let worldGroup = null;
-let prologue = null;
-let kryl = null;
-let vent = null;
-let jumpscare = null;
-let level = null;
-let levelId = null;
-let vision = null;
-let ending = null;
-let titleScene = null;
-let titleElapsed = 0;
-let ambientCrawler = null;
-let shopOpen = false;
-let logsFound = 0;
-let dialogueOpen = false;
-let bodyLooted = false;
-let mgr = 0;
-let weaponKick = 0;
-let gunshotWarned = false;
-let shake = { time: 0, intensity: 0 };
-let debugMode = false;
-const collectBursts = [];
+const ui = new UI(world, {
+  onCraft: craftItem,
+  onBuy: buyItem,
+  onBunkerAction: bunkerAction,
+  onClosePanel: closePanel,
+  onAdvanceDialogue: advanceDialogue,
+  onOpenCraft: openCraft,
+  onOpenInventory: openInventory,
+});
 
-const WEAPONS = {
-  pistol: { name: "PM pistol", cap: 8, damage: 26, spread: 0.006, pellets: 1, cooldown: 0.22 },
-  shotgun: { name: "Sawed-off", cap: 2, damage: 12, spread: 0.055, pellets: 6, cooldown: 0.55 },
-  rifle: { name: "Bolt rifle", cap: 5, damage: 72, spread: 0.0015, pellets: 1, cooldown: 0.78 },
-};
+// ---------------------------------------------------------------------------
+// Game state
+// ---------------------------------------------------------------------------
+
+const START_HOUR = 8.0;
+const HOURS_PER_SECOND = 24 / (15 * 60); // 15 real minutes for a full day
+const NIGHTS_TO_SURVIVE = 3;
+const LANDMARK_ORDER = ["shore", "wreck", "camp", "pond", "bunker", "ruins", "lighthouse", "cave", "camp1", "camp2", "camp3", "camp4", "camp5"];
 
 const player = {
   pos: new THREE.Vector3(),
   yaw: 0,
   pitch: 0,
-  height: 1.65,
-  crouched: false,
-  forcedCrawl: false,
-  flashlightOn: false,
-  stamina: 1,
+  eye: 1.68,
   bobTime: 0,
-  stepTimer: 0,
-  ammo: 8,
-  hasGun: false,
-  frozen: false,
-  health: 100,
-  medkits: 1,
-  weapon: "pistol",
-  aiming: false,
-  mags: { pistol: 8, shotgun: 0, rifle: 0 },
-  reserve: { pistol: 16, shotgun: 0, rifle: 0 },
-  owned: { pistol: true, shotgun: false, rifle: false },
-  fireCooldown: 0,
+  stepDist: 0,
+  moving: false,
+  sprinting: false,
+  wading: false,
+  swimming: false,
+  vy: 0,
+  grounded: true,
+  jumpQueued: false,
+  wasInWater: false,
+  camY: 0,
 };
 
-const LEVEL_BUILDERS = {
-  dead_rail: buildDeadRail,
-  zarya: buildZarya,
-  warren: buildWarrenMaze,
-  flooded: buildFloodedMaze,
-  fan: buildFan,
-  safe_room: buildSafeRoom,
-  lair: buildLairMaze,
-  last_crawl: buildLastCrawl,
-  nest: buildNest,
+const game = {
+  state: "title",
+  paused: true,
+  menu: null,
+  hour: START_HOUR,
+  day: 1,
+  playSeconds: 0,
+  stats: {
+    health: 100,
+    hunger: 78,
+    thirst: 74,
+    warmth: 100,
+    stamina: 100,
+    battery: 100,
+    lamp: 100,
+  },
+  inventory: {
+    wood: 8,
+    stone: 6,
+    fiber: 5,
+    berries: 2,
+    rawMeat: 0,
+    cookedMeat: 1,
+    scrap: 12,
+    parts: 0,
+    medkit: 1,
+    bandage: 2,
+  },
+  unlocked: { hatchet: true, spear: false, coat: false },
+  equipped: "hatchet",
+  discovered: new Set(["camp"]),
+  flags: {
+    metTokar: false,
+    metVera: false,
+    night: false,
+    wreckTrigger: false,
+    bunkerTrigger: false,
+    caveEntered: false,
+    breach: false,
+  },
+  bunker: {
+    door: 72,
+    doorMax: 100,
+    air: 58,
+    airMax: 100,
+    power: 100,
+    supplies: 40,
+    doorLevel: 0,
+    filterLevel: 0,
+    lastAttack: 0,
+    attackCount: 0,
+  },
+  nightsSurvived: 0,
+  nightNumber: 1,
+  nightActive: false,
+  titan: null,
+  titanDread: 0,
+  bunkerFlicker: 0,
+  doorCycle: 0,
+  siege: { crawlerTimer: 9, tenantTimer: 14, variantSpawned: false },
+  scare: { active: false, type: "", t: 0, dur: 1.15, cooldown: 0, lastType: "", count: 0 },
+  underground: false,
+  caveScares: {},
+  caveScareTimer: 0,
+  caveDarkUntil: 0,
+  caveTriggers: {},
+  campsTriggered: {},
+  repairs: 0,
+  crawlers: [],
+  tenants: [],
+  effects: [],
+  kills: 0,
+  deaths: 0,
+  spawnTimer: 0,
+  tenantTimer: 0,
+  invuln: 0,
+  shake: 0,
+  flashlightOn: false,
+  lampOn: false,
+  hintText: "",
+  hintUntil: 0,
+  attackCooldown: 0,
+  viewSwing: 0,
+  lastHour: START_HOUR,
+  lastHud: 0,
+  lastObjective: 0,
+  lastTasks: 0,
+  lastPrompt: 0,
+  lastAudioEnv: 0,
+  lastDiscovery: 0,
+  titleTime: 0,
+  damageTaken: 0,
+  scrapFound: 0,
+  deathReason: "",
 };
 
-const LEVEL_INFO = {
-  dead_rail: { chapter: "CHAPTER II", title: "THE DEAD RAIL", sub: "The surface between Kryl and Zarya" },
-  zarya: { chapter: "CHAPTER II", title: "ZARYA STATION", sub: "Everything has a price" },
-  warren: { chapter: "CHAPTER II", title: "THE WARREN", sub: "The vents get older from here" },
-  flooded: { chapter: "CHAPTER II", title: "THE FLOODED DUCT", sub: "The water is moving" },
-  fan: { chapter: "CHAPTER II", title: "THE DEAD FAN", sub: "Keep the air moving" },
-  safe_room: { chapter: "CHAPTER II", title: "SAFE ROOM", sub: "One breath before the dark" },
-  lair: { chapter: "CHAPTER III", title: "THE LAIR", sub: "The nest was here first" },
-  last_crawl: { chapter: "CHAPTER III", title: "THE LAST CRAWL", sub: "Sanctuary intake 04" },
-  nest: { chapter: "CHAPTER III", title: "THE NEST", sub: "The safest city known to man" },
-};
+const keys = new Set();
+const titleFocus = new THREE.Vector3(0, 18, 0);
+const clock = new THREE.Clock();
+const forward2 = new THREE.Vector2();
+const dir3 = new THREE.Vector3();
+const tempVec = new THREE.Vector3();
+const EMERGENCY_LIGHT = new THREE.Color(0xd23b2a);
 
-const VISIONS = {
-  2: { kicker: "THE PASSENGER CAR", duration: 16, lines: [
-    "The carriage is full. Every seat. Every face.",
-    "They are all wearing your coat.",
-    "The train has not moved in years.",
-  ]},
-  3: { kicker: "THE TABLE", duration: 16, lines: [
-    "You are on the table. The lights are very bright.",
-    "Someone is writing your name on a clipboard.",
-    "The Tenant is holding the pen.",
-  ]},
-  4: { kicker: "THE BIRTH", duration: 18, lines: [
-    "The vent opens. Something climbs out.",
-    "It has too many joints. It has your voice.",
-    "It asks you to come closer.",
-  ]},
-  5: { kicker: "THE DROWNED", duration: 16, lines: [
-    "The water is clear around one body.",
-    "It is you. It has always been you.",
-    "The others are still waiting for the air.",
-  ]},
-  6: { kicker: "THE GUEST", duration: 16, lines: [
-    "The safe room is exactly the same.",
-    "The Tenant is sitting in your chair.",
-    "It asks how you died.",
-  ]},
-  7: { kicker: "THE MIRROR", duration: 18, lines: [
-    "Every reflection is a different death.",
-    "In one, you never left the dinner table.",
-    "The Tenant is behind you in all of them.",
-  ]},
-};
+ui.setWorld(world);
+ui.setObjective("THE BUNKER", "Door, air, power and supplies hold the community together.");
+ui.setObjectiveVisible(false);
+ui.setTime(game.hour, game.day, game.nightNumber);
+ui.updateVitals(game.stats, game.inventory, game.equipped, game.unlocked);
 
-const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const lerp = (a, b, t) => a + (b - a) * t;
-const distXZ = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+// ---------------------------------------------------------------------------
+// View model
+// ---------------------------------------------------------------------------
 
-function lerpAngle(a, b, t) {
-  let d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
+const viewModels = {};
+let viewGroup = new THREE.Group();
+camera.add(viewGroup);
+
+function prepareViewModel(group, base) {
+  const g = new THREE.Group();
+  g.add(group);
+  g.position.set(base.x, base.y, base.z);
+  g.rotation.set(base.rx, base.ry, base.rz);
+  g.scale.setScalar(base.scale);
+  g.userData.base = base;
+  g.traverse((o) => {
+    if (o.isMesh) {
+      o.renderOrder = 999;
+      o.castShadow = false;
+      o.receiveShadow = false;
+      if (o.material) {
+        o.material = o.material.clone();
+        o.material.depthTest = false;
+        o.material.depthWrite = false;
+        o.material.fog = false;
+      }
+    }
+  });
+  g.visible = false;
+  viewGroup.add(g);
+  return g;
+}
+
+function buildViewModels() {
+  if (viewGroup) camera.remove(viewGroup);
+  viewGroup = new THREE.Group();
+  camera.add(viewGroup);
+  // Fists. Small, low in frame, with the forearms mostly out of view.
+  const fistGroup = new THREE.Group();
+  const skin = toonMat(0x8a5c42);
+  const sleeve = toonMat(0x2a3532);
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Group();
+    const forearm = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.22, 0.085), sleeve);
+    forearm.position.set(side * 0.21, -0.49, -0.58);
+    forearm.rotation.set(-0.42, 0, side * 0.13);
+    arm.add(forearm);
+    const fist = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.11, 0.16), skin);
+    fist.position.set(side * 0.225, -0.37, -0.62);
+    fist.rotation.set(-0.38, side * 0.18, 0);
+    arm.add(fist);
+    const thumb = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.055, 0.09), skin);
+    thumb.position.set(side * 0.285, -0.36, -0.6);
+    thumb.rotation.set(-0.25, side * 0.3, side * 0.2);
+    arm.add(thumb);
+    fistGroup.add(arm);
+  }
+  viewModels.fists = prepareViewModel(fistGroup, { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, scale: 1 });
+
+  const hatchetModel = makeHatchet();
+  hatchetModel.rotation.set(-0.18, 0.2, -0.55);
+  viewModels.hatchet = prepareViewModel(hatchetModel, { x: 0.38, y: -0.45, z: -0.68, rx: 0.05, ry: 0, rz: 0, scale: 0.86 });
+
+  const spearModel = makeSpear();
+  spearModel.rotation.set(0, 0, 0);
+  viewModels.spear = prepareViewModel(spearModel, { x: 0.32, y: -0.7, z: -0.62, rx: -1.02, ry: 0.1, rz: -0.18, scale: 0.9 });
+
+  updateViewModel();
+}
+
+function updateViewModel() {
+  for (const [kind, model] of Object.entries(viewModels)) {
+    model.visible = kind === game.equipped;
+  }
+}
+
+buildViewModels();
+
+// A small handheld fire-lamp. The light is real; the mesh is only for presence.
+const lampView = new THREE.Group();
+{
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 0.12), toonMat(0x3a2a1c));
+  body.position.y = -0.03;
+  lampView.add(body);
+  const glass = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffb066, fog: false }));
+  glass.position.y = 0.045;
+  lampView.add(glass);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.065, 0.04, 6), toonMat(0x252a26));
+  cap.position.y = 0.13;
+  lampView.add(cap);
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.008, 4, 8), toonMat(0x252a26));
+  handle.position.y = 0.18;
+  handle.rotation.x = Math.PI / 2;
+  lampView.add(handle);
+  lampView.position.set(0.3, -0.42, -0.58);
+  lampView.visible = false;
+  camera.add(lampView);
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function clamp(v, a, b) {
+  return Math.max(a, Math.min(b, v));
+}
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+function distanceTo(x, z) {
+  return Math.hypot(x - player.pos.x, z - player.pos.z);
+}
+function angleDelta(from, to) {
+  let d = (to - from) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
   if (d < -Math.PI) d += Math.PI * 2;
-  return a + d * clamp(t, 0, 1);
+  return d;
+}
+function dampAngle(current, target, lambda, dt) {
+  return current + angleDelta(current, target) * (1 - Math.exp(-lambda * dt));
+}
+// Stereo position of an off-screen threat, relative to the camera's facing.
+function panTo(x, z) {
+  const fx = -Math.sin(player.yaw);
+  const fz = -Math.cos(player.yaw);
+  const dx = x - player.pos.x;
+  const dz = z - player.pos.z;
+  const d = Math.hypot(dx, dz) || 1;
+  return clamp(((dx * -fz + dz * fx) / d) * 0.9, -1, 1);
+}
+function formatMinutes(seconds) {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+function isNightNow() {
+  return game.hour >= 19.6 || game.hour < 5.5;
 }
 
-function applyLook() {
-  camera.rotation.set(player.pitch, player.yaw, 0, "YXZ");
+// ---------------------------------------------------------------------------
+// Close-up scares
+// ---------------------------------------------------------------------------
+
+const scareHeads = {};
+let activeScareHead = null;
+let scareBackdrop = null;
+
+function getScareBackdrop() {
+  if (!scareBackdrop) {
+    scareBackdrop = new THREE.Mesh(
+      new THREE.PlaneGeometry(9, 9),
+      new THREE.MeshBasicMaterial({ color: 0x000000, fog: false, depthTest: false, depthWrite: false })
+    );
+    scareBackdrop.position.set(0, 0, -2.2);
+    scareBackdrop.renderOrder = 2400;
+    scareBackdrop.frustumCulled = false;
+    scareBackdrop.visible = false;
+  }
+  return scareBackdrop;
 }
 
-function lookYawTo(target) {
-  const dir = target.clone().sub(camera.position).normalize();
-  return Math.atan2(-dir.x, -dir.z);
+function getScareHead(kind) {
+  if (!scareHeads[kind]) {
+    scareHeads[kind] = makeScareHead(kind);
+    scareHeads[kind].visible = false;
+  }
+  return scareHeads[kind];
 }
 
-function lookPitchTo(target) {
-  const dir = target.clone().sub(camera.position).normalize();
-  return Math.asin(clamp(dir.y, -1, 1));
+function removeScareHead() {
+  if (scareBackdrop) {
+    camera.remove(scareBackdrop);
+    scareBackdrop.visible = false;
+  }
+  if (!activeScareHead) return;
+  camera.remove(activeScareHead);
+  activeScareHead.visible = false;
+  activeScareHead = null;
 }
 
-function lookDot(target) {
-  const dir = new THREE.Vector3();
-  camera.getWorldDirection(dir);
-  const to = target.clone().sub(camera.position).normalize();
-  return dir.dot(to);
-}
-
-function addShake(intensity, time) {
-  shake.intensity = Math.max(shake.intensity, intensity);
-  shake.time = Math.max(shake.time, time);
-}
-
-function setFog(color, density) {
-  scene.fog = new THREE.FogExp2(color, density);
-}
-
-function disposeGroup(group) {
-  if (!group) return;
-  group.traverse((obj) => {
-    if (obj.geometry) obj.geometry.dispose();
-  });
-}
-
-function loadWorld(result) {
-  if (worldGroup) {
-    scene.remove(worldGroup);
-    disposeGroup(worldGroup);
-  }
-  world = result;
-  worldGroup = result.group;
-  scene.add(worldGroup);
-  return result;
-}
-
-function spawnCollectBurst(pos, color = 0xffd27a, scale = 0.55) {
-  if (!worldGroup) return;
-  const material = new THREE.SpriteMaterial({
-    map: glowTexture(),
-    color,
-    transparent: true,
-    opacity: 0.95,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const sprite = new THREE.Sprite(material);
-  sprite.position.set(pos.x, 0.9, pos.z);
-  sprite.scale.setScalar(scale);
-  worldGroup.add(sprite);
-  collectBursts.push({ sprite, t: 0, duration: 0.5, scale });
-}
-
-function updateCollectBursts(dt) {
-  for (let i = collectBursts.length - 1; i >= 0; i--) {
-    const b = collectBursts[i];
-    b.t += dt;
-    const k = Math.min(1, b.t / b.duration);
-    b.sprite.scale.setScalar(b.scale * (1 + k * 2.6));
-    b.sprite.material.opacity = 0.95 * (1 - k);
-    b.sprite.position.y = 0.9 + k * 0.5;
-    if (k >= 1) {
-      worldGroup?.remove(b.sprite);
-      b.sprite.material.dispose();
-      collectBursts.splice(i, 1);
-    }
-  }
-}
-
-function resetCommon() {
-  for (const b of collectBursts) b.sprite.material.dispose();
-  collectBursts.length = 0;
-  audio.stopLoops();
-  dialogueOpen = false;
-  jumpscare = null;
-  vision = null;
-  ending = null;
-  shopOpen = false;
-  if (ambientCrawler) {
-    worldGroup?.remove(ambientCrawler.group);
-    disposeGroup(ambientCrawler.group);
-    ambientCrawler = null;
-  }
-  player.frozen = false;
-  player.flashlightOn = false;
-  player.forcedCrawl = false;
-  player.aiming = false;
-  player.fireCooldown = 0;
-  weapon.visible = false;
-  flashlight.intensity = 0;
-  headlamp.intensity = 0;
-  muzzle.intensity = 0;
-  weaponKick = 0;
-  ui.hideAllOverlays();
-  ui.clearSubtitle();
-  ui.death(false);
-  ui.end(false);
-  ui.jumpscare(false);
-  ui.hideDialogue();
-  ui.shop(false);
-  ui.prompt(null);
-  ui.crosshair(false);
-}
-
-function setWeaponModel(id) {
-  for (const key of Object.keys(weaponModels)) weaponModels[key].visible = key === id;
-}
-
-function resetProgress() {
-  player.health = 100;
-  player.medkits = 1;
-  player.weapon = "pistol";
-  player.ammo = 8;
-  player.mags = { pistol: 8, shotgun: 0, rifle: 0 };
-  player.reserve = { pistol: 16, shotgun: 0, rifle: 0 };
-  player.owned = { pistol: true, shotgun: false, rifle: false };
-  player.hasGun = false;
-  mgr = 0;
-  logsFound = 0;
-  bodyLooted = false;
-  setWeaponModel("pistol");
-}
-
-function hideTitle() {
-  ui.showTitle(false);
-}
-
-function startTitleScene() {
-  if (worldGroup) {
-    scene.remove(worldGroup);
-    disposeGroup(worldGroup);
-  }
-  titleScene = buildTitleScene();
-  worldGroup = titleScene.group;
-  scene.add(worldGroup);
-  scene.background.setHex(titleScene.background);
-  setFog(titleScene.fog.color, titleScene.fog.density);
-  ambient.color.setHex(titleScene.ambient.color);
-  ambient.intensity = titleScene.ambient.intensity;
-  titleElapsed = 0;
-  weapon.visible = false;
-  flashlight.intensity = 0;
-  headlamp.intensity = 0;
-  muzzle.intensity = 0;
-  updateTitle(0);
-}
-
-function updateTitle(dt) {
-  if (!titleScene) return;
-  titleElapsed += dt;
-  const cam = titleScene.cameraAt(titleElapsed);
-  camera.position.copy(cam.pos);
-  camera.lookAt(cam.look);
-  for (const l of titleScene.refs.lights || []) {
-    const pulse = 0.82 + 0.18 * Math.sin(titleElapsed * l.speed + l.phase);
-    const blink = Math.sin(titleElapsed * 13 + l.phase) > 0.965 ? 0.18 : 1;
-    l.light.intensity = l.base * pulse * blink;
-  }
-  if (titleScene.refs.red) titleScene.refs.red.intensity = 3.6 + Math.sin(titleElapsed * 2.1) * 0.9;
-  if (titleScene.refs.doorway) titleScene.refs.doorway.intensity = 2.6 + Math.sin(titleElapsed * 1.3) * 0.4;
-  if (titleScene.refs.tenant) animateTenant(titleScene.refs.tenant, titleElapsed, 1.2);
-  if (titleScene.refs.motes) titleScene.refs.motes.rotation.y += dt * 0.012;
-}
-
-function lockPointer() {
-  try {
-    const p = canvas.requestPointerLock?.();
-    if (p && typeof p.catch === "function") p.catch(() => {});
-  } catch (err) {
-    // Pointer lock can be denied by embeds or automation. Mouse look will
-    // start on the next direct click on the canvas.
-  }
-}
-
-document.addEventListener("pointerlockerror", () => {
-  updateLookHint();
-});
-
-function updateLookHint() {
-  const active = ["prologue", "kryl", "vent", "explore"].includes(state);
-  const locked = document.pointerLockElement === canvas;
-  ui.lookHint(active && !locked && !shopOpen && !dialogueOpen && state !== "dead" && state !== "end");
-}
-
-document.addEventListener("pointerlockchange", () => {
-  if (document.pointerLockElement !== canvas) player.aiming = false;
-  updateLookHint();
-});
-
-function startPrologueLegacy() {
-  hideTitle();
-  resetCommon();
-  resetProgress();
-  state = "prologue";
-  levelId = null;
-  jumpscare = null;
-  gunshotWarned = false;
-  const res = loadWorld(buildDiningRoom());
-  scene.background.setHex(0x060403);
-  setFog(0x080604, 0.028);
-  ambient.color.setHex(0xb09070);
-  ambient.intensity = 0.82;
-  camera.position.set(1.4, 1.38, 2.35);
-  player.yaw = 0.5;
-  player.pitch = -0.14;
-  applyLook();
-  player.flashlightOn = false;
-  flashlight.intensity = 0;
-  headlamp.intensity = 0;
-  weapon.visible = false;
-  ui.crosshair(false);
-  audio.setAmbient(0.035);
-
-  prologue = {
-    step: "dinner",
-    t: 0,
-    allowLook: true,
-    tenantSeen: false,
-    transitioning: false,
-  };
-
-  ui.chapter("PROLOGUE", "THE LAST DINNER", "Kryl Station — years before", 2600);
-  ui.speak("MOM", "Eat while it's warm.", 2400);
-  ui.clearFade();
-  return res;
-}
-
-function startFlashback() {
-  const res = loadWorld(buildDiningRoom({ flashback: true }));
-  scene.background.setHex(0x090302);
-  setFog(0x0a0403, 0.034);
-  ambient.color.setHex(0xb07050);
-  ambient.intensity = 0.72;
-  camera.position.set(1.4, 1.38, 2.35);
-  player.yaw = 0.5;
-  player.pitch = -0.13;
-  applyLook();
-  if (res.refs.sister) res.refs.sister.visible = false;
-  if (res.refs.tenant) res.refs.tenant.visible = false;
-  if (res.refs.alarm) res.refs.alarm.intensity = 1.6;
-  if (res.refs.windowMat) res.refs.windowMat.color.setHex(0x6e2013);
-  audio.alarm(5);
-  audio.flash();
-  ui.flash(220, "#f4dcc0");
-  ui.subtitle("The same alarm. Before she was born.", 3200);
-  prologue = {
-    step: "flashback",
-    t: 0,
-    allowLook: false,
-    exploded: false,
-    transitioning: false,
-  };
-}
-
-function startCrawlspace() {
-  const res = loadWorld(buildCrawlspace());
-  scene.background.setHex(0x040201);
-  setFog(0x080403, 0.06);
-  ambient.color.setHex(0x8a6244);
-  ambient.intensity = 0.78;
-  camera.position.set(0, 0.9, 3.6);
-  player.yaw = 0;
-  player.pitch = 0.05;
-  applyLook();
-  if (res.refs.mother) res.refs.mother.visible = false;
-  if (res.refs.sister) res.refs.sister.visible = false;
-  if (res.refs.tokar) res.refs.tokar.visible = false;
-  audio.setAmbient(0.025);
-  audio.heartbeat(0.09);
-  ui.speak("DAD", "Don't make a sound.", 2600);
-  prologue = {
-    step: "crawl",
-    t: 0,
-    allowLook: true,
-    gunshot: false,
-    transitioning: false,
-  };
-}
-
-function updatePrologueLegacy(dt) {
-  if (!prologue || !world) return;
-  const p = prologue;
-  const refs = world.refs || {};
-  p.t += dt;
-
-  if (p.step === "dinner") {
-    camera.position.y = 1.34 + Math.sin(p.t * 1.1) * 0.004;
-    applyLook();
-    if (p.t > 10) {
-      p.step = "alarm";
-      p.t = 0;
-      audio.alarm(5);
-      audio.whisper();
-      if (refs.windowMat) refs.windowMat.color.setHex(0x672015);
-      if (refs.alarm) refs.alarm.intensity = 1.4;
-      ui.subtitle("The alarm goes off. Mom grabs your sister.", 3000);
-    }
-    return;
-  }
-
-  if (p.step === "alarm") {
-    if (refs.alarm) refs.alarm.intensity = 1.1 + Math.sin(p.t * 20) * 0.8;
-    const k = clamp(p.t / 1.8, 0, 1);
-    if (refs.mom) refs.mom.position.set(lerp(-1.15, 3.1, k), 0, lerp(-1.18, 1.15, k));
-    if (refs.sister) refs.sister.position.set(lerp(-1.12, 2.9, k), 0, lerp(1.12, 1.35, k));
-    if (refs.dad) refs.dad.rotation.y = Math.sin(p.t * 2.2) * 0.08;
-
-    if (p.t > 1.2 && !p.tenantSeen) {
-      p.tenantSeen = true;
-      if (refs.tenant) refs.tenant.visible = true;
-      audio.whisper();
-    }
-    if (p.t > 2.4) {
-      ui.speak("DAD", "Go with your mother. Now.", 2500);
-    }
-
-    const tenantPos = new THREE.Vector3(-3.35, 1.8, -3.0);
-    const dot = lookDot(tenantPos);
-    if (p.t > 2.6 && (dot > 0.9 || p.t > 6.2)) {
-      p.step = "tenant";
-      p.t = 0;
-      p.allowLook = false;
-      p.lockYaw = lookYawTo(tenantPos);
-      p.lockPitch = lookPitchTo(tenantPos);
-      audio.whisper();
-      ui.subtitle("It is already looking at you.", 2400);
-    }
-    applyLook();
-    return;
-  }
-
-  if (p.step === "tenant") {
-    player.yaw = lerpAngle(player.yaw, p.lockYaw, dt * 3.6);
-    player.pitch = lerp(player.pitch, p.lockPitch, dt * 3.6);
-    applyLook();
-    if (p.t > 1.55) startFlashback();
-    return;
-  }
-
-  if (p.step === "flashback") {
-    if (refs.alarm) refs.alarm.intensity = 1.2 + Math.sin(p.t * 22) * 0.8;
-    if (refs.mom) refs.mom.position.x = -1.15 + Math.sin(p.t * 2.1) * 0.14;
-    if (refs.dad) refs.dad.position.x = 1.15 + Math.sin(p.t * 1.6 + 1) * 0.12;
-    if (!p.exploded && p.t > 4.15) {
-      p.exploded = true;
-      ui.flash(520, "#ffd9a0");
-      audio.boom();
-      addShake(0.11, 0.9);
-      if (refs.windowMat) refs.windowMat.color.setHex(0x130705);
-      ui.subtitle("The window breaks. Everyone is shouting.", 2800);
-    }
-    if (p.t > 8.4) startCrawlspace();
-    applyLook();
-    return;
-  }
-
-  if (p.step === "crawl") {
-    if (refs.brood) {
-      if (p.t > 2.2 && p.t < 5.4) {
-        const k = clamp((p.t - 2.2) / 3.2, 0, 1);
-        refs.brood.position.set(lerp(-2.0, 0.35, k), 0, lerp(-2.1, -1.2, k));
-        refs.brood.rotation.y = lerp(0.3, -1.35, k);
-      }
-      if (p.t >= 5.4) {
-        refs.brood.position.set(0.05, 0.12, -0.05);
-        refs.brood.rotation.y = -Math.PI / 2;
-        refs.brood.rotation.z = Math.sin(p.t * 9) * 0.015;
-        const target = new THREE.Vector3(0.05, 1.02, 0.9);
-        player.yaw = lerpAngle(player.yaw, lookYawTo(target), dt * 2.4);
-        player.pitch = lerp(player.pitch, lookPitchTo(target), dt * 2.4);
-      }
-    }
-    if (p.t > 5.7 && !p.sniffed) {
-      p.sniffed = true;
-      audio.scrape();
-      ui.subtitle("It can smell you.", 2300);
-    }
-    if (p.t > 7.8) {
-      if (refs.mother) refs.mother.visible = true;
-      if (refs.sister) refs.sister.visible = true;
-      if (refs.father) refs.father.visible = false;
-      ui.subtitle("It looks at you. It knows.", 2200);
-    }
-    if (!p.gunshot && p.t > 9.7) {
-      p.gunshot = true;
-      ui.flash(220, "#fff3cf");
-      audio.gunshot();
-      addShake(0.09, 0.45);
-      if (refs.brood) {
-        refs.brood.position.set(0.05, 0.25, 0.62);
-        refs.brood.rotation.z = 1.25;
-      }
-      if (refs.tokar) refs.tokar.visible = true;
-      ui.subtitle("A gunshot. The rat drops.", 2300);
-    }
-    if (p.t > 11.7 && !p.transitioning) {
-      p.transitioning = true;
-      ui.fadeOut(1200).then(() => startKryl());
-    }
-    applyLook();
-  }
-}
-
-function startPrologue() {
-  hideTitle();
-  resetCommon();
-  resetProgress();
-  state = "prologue";
-  levelId = null;
-  prologue = null;
-  gunshotWarned = false;
-  const res = loadWorld(buildPrologueBunker());
-  scene.background.setHex(0x120d08);
-  setFog(0x160f0a, 0.024);
-  ambient.color.setHex(0xa08060);
-  ambient.intensity = 0.9;
-  player.pos.set(0, 0, 2.65);
-  player.yaw = 0;
-  player.pitch = -0.04;
-  player.height = 1.34;
-  player.flashlightOn = false;
-  flashlight.intensity = 0;
-  headlamp.intensity = 0.8;
-  weapon.visible = false;
-  camera.position.set(0, 1.34, 2.65);
-  applyLook();
-  ui.crosshair(false);
-  ui.prompt(null);
-  audio.setAmbient(0.035);
-  audio.startCityMusic("kryl");
-  ui.clearFade();
-  prologue = {
-    step: "dinner",
-    t: 0,
-    allowLook: true,
-    entered: false,
-    dialog: 0,
-    fading: false,
-    refs: res.refs,
-  };
-  ui.speak("SISTER", "You said we'd leave together.", 2800);
-  return res;
-}
-
-function startCarRide() {
-  if (!prologue || prologue.step === "car") return;
-  const res = loadWorld(buildCarRide());
-  scene.background.setHex(0x14232b);
-  setFog(0x14232b, 0.018);
-  ambient.color.setHex(0x7a9aa0);
-  ambient.intensity = 0.95;
-  player.pos.set(0, 0, 0);
-  player.yaw = 0;
-  player.pitch = -0.02;
-  player.height = 1.08;
-  player.flashlightOn = false;
-  flashlight.intensity = 0;
-  headlamp.intensity = 2.2;
-  weapon.visible = false;
-  camera.position.set(0.52, 1.12, 0.5);
-  applyLook();
-  ui.crosshair(false);
-  audio.setAmbient(0.035);
-  audio.startCarEngine();
-  prologue = {
-    step: "car",
-    t: 0,
-    allowLook: true,
-    entered: true,
-    dialog: 0,
-    fading: false,
-    refs: res.refs,
-  };
-  ui.speak("TOKAR", "Don't look back.", 2600);
-}
-
-function advancePrologueStep(next) {
-  if (!prologue) return;
-  prologue.step = next;
-  prologue.t = 0;
-  prologue.entered = false;
-  prologue.dialog = 0;
-}
-
-function updatePrologue(dt) {
-  if (!prologue) return;
-  const p = prologue;
-  const refs = p.refs || {};
-  p.t += dt;
-  if (refs.prologueTenant?.visible) {
-    animateTenant(refs.prologueTenant, performance.now() * 0.001, 1.25);
-  }
-
-  if (p.step === "dinner") {
-    camera.position.y = 1.34 + Math.sin(p.t * 1.1) * 0.004;
-    applyLook();
-    if (p.t > 1.8 && p.dialog < 1) {
-      p.dialog = 1;
-      ui.speak("DAD", "The alarm could go any night. If it does, stay under the boards.", 3200);
-    }
-    if (p.t > 5.6 && p.dialog < 2) {
-      p.dialog = 2;
-      ui.speak("MOM", "And you?", 1600);
-    }
-    if (p.t > 7.8 && p.dialog < 3) {
-      p.dialog = 3;
-      ui.speak("DAD", "I'm going up. Tokar has a place on the last run.", 3000);
-    }
-    if (p.t > 10.2 && p.dialog < 4) {
-      p.dialog = 4;
-      ui.speak("SISTER", "You promised.", 1800);
-    }
-    if (p.t > 12.4 && p.dialog < 5) {
-      p.dialog = 5;
-      ui.speak("MOM", "Don't go.", 1800);
-    }
-    if (p.t > 14.6 && p.dialog < 6) {
-      p.dialog = 6;
-      ui.speak("DAD", "Open the hatch. I'll be back before the alarm.", 2800);
-    }
-    if (p.t > 16.8) {
-      advancePrologueStep("father");
-    }
-    return;
-  }
-
-  if (p.step === "father") {
-    if (!p.entered) {
-      p.entered = true;
-      if (refs.hatchLight) refs.hatchLight.intensity = 1.4;
-      if (refs.hatch) {
-        refs.hatch.position.y = 0.02;
-        refs.hatch.rotation.x = 0;
-      }
-      ui.speak("DAD", "Keep it closed behind me.", 2200);
-    }
-    camera.position.y = 1.58;
-    player.yaw = lerp(player.yaw, 0.28, Math.min(1, dt * 1.6));
-    player.pitch = lerp(player.pitch, -0.92, Math.min(1, dt * 1.5));
-    applyLook();
-    if (refs.hatch) {
-      refs.hatch.position.y = Math.max(-0.55, refs.hatch.position.y - dt * 0.85);
-      refs.hatch.rotation.x = Math.min(1.15, refs.hatch.rotation.x + dt * 1.3);
-    }
-    if (refs.dad) {
-      refs.dad.position.x = lerp(refs.dad.position.x, 0.55, Math.min(1, dt * 0.55));
-      refs.dad.position.z = lerp(refs.dad.position.z, 2.45, Math.min(1, dt * 0.55));
-      refs.dad.rotation.y = lerpAngle(refs.dad.rotation.y, Math.PI, Math.min(1, dt * 2));
-      if (p.t > 3.4) refs.dad.visible = false;
-    }
-    if (p.t > 1.3 && p.dialog < 1) {
-      p.dialog = 1;
-      ui.speak("MOM", "Please.", 1600);
-    }
-    if (p.t > 4.8 && refs.hatch) {
-      refs.hatch.position.y = lerp(refs.hatch.position.y, 0.02, Math.min(1, dt * 2.2));
-      refs.hatch.rotation.x = lerp(refs.hatch.rotation.x, 0, Math.min(1, dt * 2.2));
-    }
-    if (p.t > 7.2) {
-      audio.stopCityMusic();
-      audio.alarm(10);
-      advancePrologueStep("alarm");
-    }
-    return;
-  }
-
-  if (p.step === "alarm") {
-    if (!p.entered) {
-      p.entered = true;
-      if (refs.alarmLight) refs.alarmLight.intensity = 7;
-      if (refs.alarmGlow) refs.alarmGlow.visible = true;
-      if (refs.prologueTenant) refs.prologueTenant.visible = true;
-      ui.speak("MOM", "They're in the street—", 2200);
-      addShake(0.012, 0.6);
-    }
-    const spin = 1.5 + p.t * 1.8;
-    if (refs.alarmRotor) refs.alarmRotor.rotation.y += dt * spin;
-    if (refs.alarmLight) refs.alarmLight.intensity = 4 + Math.sin(p.t * 14) * 3.5;
-    if (refs.alarmGlow) refs.alarmGlow.scale.setScalar(2.0 + Math.sin(p.t * 14) * 0.35);
-    if (refs.boardGroup) {
-      refs.boardGroup.rotation.z = Math.sin(p.t * 19) * 0.006;
-      refs.boardGroup.position.y = Math.sin(p.t * 23) * 0.012;
-    }
-    const people = refs.exteriorPeople || [];
-    for (let i = 0; i < people.length; i++) {
-      const person = people[i];
-      const dir = i % 2 === 0 ? 1 : -1;
-      person.position.x += dt * (1.2 + (i % 3) * 0.35) * dir;
-      person.position.z -= dt * 0.12;
-      person.rotation.y = dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-      if (person.position.x > 11) person.position.x = -11;
-      if (person.position.x < -11) person.position.x = 11;
-    }
-    const monster = refs.exteriorMonster;
-    if (monster) {
-      monster.position.x += dt * 3.3;
-      monster.rotation.y = 0.6;
-      monster.scale.setScalar(Math.min(2.0, 1.25 + p.t * 0.08));
-      if (monster.position.x > 10) monster.position.x = -10;
-    }
-    if (refs.prologueTenant) {
-      refs.prologueTenant.position.z = Math.min(-0.2, refs.prologueTenant.position.z + dt * 0.06);
-    }
-    if (p.t > 1.1) {
-      camera.position.y = lerp(1.34, 1.58, Math.min(1, (p.t - 1.1) * 2.4));
-      applyLook();
-    }
-    if (p.t > 4.6 && p.dialog < 1) {
-      p.dialog = 1;
-      ui.speak("MOM", "Get down. Under the table.", 2200);
-    }
-    if (p.t > 9.6) advancePrologueStep("hide");
-    return;
-  }
-
-  if (p.step === "hide") {
-    if (!p.entered) {
-      p.entered = true;
-      if (refs.hatchLight) refs.hatchLight.intensity = 0.8;
-      ui.speak("MOM", "Don't move. Don't make a sound.", 2400);
-    }
-    camera.position.y = lerp(1.58, 1.02, Math.min(1, p.t * 1.4));
-    player.yaw = lerp(player.yaw, 0.12, Math.min(1, dt * 1.6));
-    player.pitch = lerp(player.pitch, -0.18, Math.min(1, dt * 1.6));
-    applyLook();
-    if (refs.boardGroup) {
-      refs.boardGroup.rotation.z = Math.sin(p.t * 25) * 0.01;
-      refs.boardGroup.position.y = Math.sin(p.t * 31) * 0.018;
-    }
-    if (refs.hatchLight) refs.hatchLight.intensity = 0.4 + Math.sin(p.t * 8) * 0.3;
-    if (p.t > 5.2) advancePrologueStep("grab");
-    return;
-  }
-
-  if (p.step === "grab") {
-    if (!p.entered) {
-      p.entered = true;
-      if (refs.brood) {
-        refs.brood.visible = true;
-        refs.brood.position.set(0.4, 1.35, -2.55);
-        refs.brood.scale.setScalar(2.8);
-        refs.brood.rotation.y = -Math.PI / 2;
-        refs.brood.rotation.z = 0;
-      }
-      if (refs.boards) {
-        for (const i of [2, 3, 4]) if (refs.boards[i]) refs.boards[i].visible = false;
-      }
-      if (refs.boardGroup) refs.boardGroup.rotation.z = 0.035;
-      for (let i = 0; i < 6; i++) {
-        const debris = new THREE.Mesh(
-          new THREE.BoxGeometry(0.12 + Math.random() * 0.2, 0.04, 0.1 + Math.random() * 0.18),
-          toonMat(0x4a3826)
-        );
-        debris.position.set(0.2 + Math.random() * 1.8, 0.04, -2.7 + Math.random() * 0.6);
-        debris.rotation.y = Math.random() * 3;
-        worldGroup.add(debris);
-      }
-      audio.monsterGrowl();
-      addShake(0.05, 0.7);
-      ui.speak("MOM", "Don't look at it—", 1800);
-    }
-    camera.position.y = 1.58;
-    player.pitch = lerp(player.pitch, 0.38, Math.min(1, dt * 2.2));
-    applyLook();
-    if (refs.brood) {
-      refs.brood.position.y = Math.max(0.55, refs.brood.position.y - dt * 1.1);
-      refs.brood.position.z = lerp(refs.brood.position.z, -0.9, Math.min(1, dt * 0.7));
-      refs.brood.rotation.z = Math.sin(p.t * 2.4) * 0.02;
-      if (refs.mom) {
-        refs.mom.position.x = lerp(refs.mom.position.x, 0.1, Math.min(1, dt * 0.8));
-        refs.mom.position.z = lerp(refs.mom.position.z, 1.0, Math.min(1, dt * 0.8));
-      }
-      if (refs.sister) {
-        refs.sister.position.x = lerp(refs.sister.position.x, 0.6, Math.min(1, dt * 1.1));
-        refs.sister.position.z = lerp(refs.sister.position.z, 1.2, Math.min(1, dt * 1.1));
-      }
-      if (p.t > 2.8) {
-        if (refs.mom) refs.mom.visible = false;
-        if (refs.sister) refs.sister.visible = false;
-        if (refs.brood) {
-          refs.brood.position.set(0.35, 0.55, -0.9);
-          refs.brood.rotation.y = -Math.PI / 2;
-        }
-        if (!p.captured) {
-          p.captured = true;
-          audio.playSample("scream", { gain: 0.18, rate: 1.25, duration: 0.55 });
-        }
-      }
-    }
-    if (p.t > 6.2) advancePrologueStep("loom");
-    return;
-  }
-
-  if (p.step === "loom") {
-    if (!p.entered) {
-      p.entered = true;
-      if (refs.brood) {
-        refs.brood.visible = true;
-        refs.brood.position.set(0.35, 0.55, -0.9);
-        refs.brood.scale.setScalar(2.85);
-        refs.brood.rotation.z = 0;
-        refs.brood.rotation.y = -Math.PI / 2;
-      }
-      audio.monsterGrowl();
-      audio.breath();
-      addShake(0.03, 0.5);
-    }
-    // knocked to the floor, looking up at the rat
-    camera.position.set(0, 0.62, 2.68);
-    player.yaw = lerp(player.yaw, 0, Math.min(1, dt * 2));
-    player.pitch = lerp(player.pitch, 0.72, Math.min(1, dt * 1.5));
-    applyLook();
-    if (refs.brood) {
-      refs.brood.position.x = 0.35 + Math.sin(p.t * 0.8) * 0.02;
-      refs.brood.rotation.z = Math.sin(p.t * 1.2) * 0.015;
-    }
-    if (p.t > 4.4) advancePrologueStep("boom");
-    return;
-  }
-
-  if (p.step === "boom") {
-    if (!p.entered) {
-      p.entered = true;
-      ui.flash(220, "#ffe4b0");
-      audio.gunshot();
-      addShake(0.14, 1.0);
-      if (refs.brood) {
-        refs.brood.position.set(0.35, 0.2, -0.9);
-        refs.brood.rotation.z = Math.PI / 2;
-        refs.brood.rotation.y = -Math.PI / 2;
-        refs.brood.scale.setScalar(2.55);
-      }
-      if (refs.tokar) {
-        refs.tokar.visible = true;
-        refs.tokar.position.set(3.8, 0, 2.1);
-        refs.tokar.rotation.y = -1.7;
-      }
-      if (refs.hatch) {
-        refs.hatch.position.y = -0.55;
-        refs.hatch.rotation.x = 1.1;
-      }
-      audio.playSample("scream", { gain: 0.22, rate: 0.8, duration: 0.6 });
-      ui.speak("TOKAR", "Your father sent me. Look at me.", 3600);
-    }
-    // hold the low angle on the downed rat, then rise with Tokar
-    if (p.t < 1.6) {
-      camera.position.set(0, 0.62, 2.68);
-      player.pitch = lerp(player.pitch, 0.5, Math.min(1, dt * 2));
-    } else {
-      camera.position.y = lerp(0.62, 1.35, Math.min(1, (p.t - 1.6) * 0.9));
-      player.pitch = lerp(player.pitch, 0.04, Math.min(1, dt * 1.6));
-    }
-    applyLook();
-    if (p.t > 5.4) {
-      startCarRide();
-      return;
-    }
-    return;
-  }
-
-  if (p.step === "car") {
-    const carRefs = p.refs || {};
-    if (carRefs.ruins) carRefs.ruins.position.z += dt * 5.2;
-    if (carRefs.cabinLight) carRefs.cabinLight.intensity = 2.2 + Math.sin(p.t * 21) * 0.5;
-    camera.position.y = 1.08 + Math.sin(p.t * 7.4) * 0.006;
-    applyLook();
-    if (p.t > 3 && p.dialog < 1) {
-      p.dialog = 1;
-      ui.speak("TOKAR", "Kryl is still standing. That's where we're going.", 3400);
-    }
-    if (p.t > 9.5 && p.dialog < 2) {
-      p.dialog = 2;
-      ui.speak("TOKAR", "Don't look back.", 2200);
-    }
-    if (p.t > 13.5 && p.dialog < 3) {
-      p.dialog = 3;
-      ui.speak("TOKAR", "Almost there. Stay with me.", 2400);
-    }
-    if (p.t > 18.5 && !p.fading) {
-      p.fading = true;
-      audio.stopCarEngine();
-      ui.fadeOut(1400).then(() => startKryl());
-    }
-    return;
-  }
-}
-
-function startKryl() {
-  resetCommon();
-  state = "kryl";
-  levelId = null;
-  prologue = null;
-  kryl = null;
-  const res = loadWorld(buildKryl());
-  scene.background.setHex(0x0a1412);
-  setFog(0x0b1410, 0.02);
-  ambient.color.setHex(0xc09060);
-  ambient.intensity = 1.7;
-  player.pos.copy(res.spawn || new THREE.Vector3(0, 0, 4.8));
-  player.yaw = res.spawnYaw ?? 0;
-  player.pitch = 0;
-  player.height = 1.65;
-  player.crouched = false;
-  player.forcedCrawl = false;
-  player.frozen = false;
-  player.hasGun = false;
-  player.health = 100;
-  player.medkits = Math.max(1, player.medkits);
-  player.weapon = "pistol";
-  player.ammo = 8;
-  player.mags.pistol = 8;
-  setWeaponModel("pistol");
-  player.flashlightOn = false;
-  flashlight.intensity = 0;
-  headlamp.intensity = 2.0;
-  weapon.visible = false;
-  camera.position.set(player.pos.x, player.height, player.pos.z);
-  applyLook();
-  ui.crosshair(true);
-  audio.setAmbient(0.05);
-  audio.startCityMusic("kryl");
-  kryl = { talked: false, pages: [], page: 0, nearTokar: false, nearVent: false, leaving: false, npcs: res.npcs || [] };
-  ui.chapter("KRYL STATION", "YEARS LATER", "The last safe place you know", 3000);
-  setTimeout(() => {
-    if (state === "kryl" && !dialogueOpen && !kryl?.talked) ui.speak("TOKAR", "Over here, kid.", 2600);
-  }, 2900);
-  ui.clearFade();
-  setTimeout(updateLookHint, 300);
-}
-
-function enterVentFromKryl() {
-  if (!kryl || kryl.leaving) return;
-  kryl.leaving = true;
-  player.frozen = true;
-  ui.fadeOut(1000).then(() => startVent());
-}
-
-function startVent(retry = false) {
-  resetCommon();
-  state = "vent";
-  levelId = null;
-  prologue = null;
-  kryl = null;
-  const res = loadWorld(buildVent());
-  if (res.refs.crawler) res.refs.crawler.visible = false;
-  scene.background.setHex(0x020404);
-  setFog(0x04100d, 0.075);
-  ambient.color.setHex(0x4a5a50);
-  ambient.intensity = 0.42;
-  player.pos.copy(res.spawn);
-  if (retry) player.pos.set(0, 0, -5.85);
-  player.pos.y = 0;
-  player.yaw = 0;
-  player.pitch = 0;
-  player.height = 1.65;
-  player.crouched = false;
-  player.forcedCrawl = false;
-  player.frozen = false;
-  player.hasGun = true;
-  player.health = 100;
-  player.weapon = "pistol";
-  player.ammo = 8;
-  player.mags.pistol = 8;
-  setWeaponModel("pistol");
-  player.flashlightOn = true;
-  flashlight.intensity = 32.0;
-  headlamp.intensity = 1.2;
-  weapon.visible = true;
-  camera.position.set(player.pos.x, player.height, player.pos.z);
-  applyLook();
-  ui.crosshair(true);
-  ui.prompt(null);
-  audio.setAmbient(0.06);
-  audio.startVentAmbience();
-  vent = {
-    triggered: false,
-    warning: 0,
-    crawlerKilled: false,
-    search: null,
-    looted: bodyLooted,
-    nearBody: false,
-    nearExit: false,
-    endTransition: false,
-  };
-  ui.chapter(retry ? "CHECKPOINT" : "ACT I", retry ? "THE VENT" : "THE DESCENT", retry ? "Again." : "Don't fire unless you have to.", 2200);
-  ui.clearFade();
-  setTimeout(updateLookHint, 300);
-}
-
-function updatePlayer(dt) {
-  const f = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0);
-  const s = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0);
-  const moving = !player.frozen && !dialogueOpen && (f !== 0 || s !== 0);
-
-  player.crouched = keys.has("ControlLeft") || keys.has("ControlRight");
-  const sprinting = keys.has("ShiftLeft") || keys.has("ShiftRight");
-  const crawl = player.forcedCrawl || player.crouched;
-  const targetHeight = crawl ? 0.92 : 1.65;
-  player.height = lerp(player.height, targetHeight, Math.min(1, dt * 9));
-
-  let speed = 3.15;
-  if (crawl) speed = 1.45;
-  else if (sprinting && player.stamina > 0.02) speed = 5.1;
-
-  if (moving) {
-    const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
-    const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
-    const dir = forward.multiplyScalar(f).add(right.multiplyScalar(s)).normalize();
-    const distance = speed * dt;
-    const substeps = Math.max(1, Math.ceil(distance / 0.14));
-    const step = distance / substeps;
-    for (let i = 0; i < substeps; i++) {
-      player.pos.x += dir.x * step;
-      player.pos.z += dir.z * step;
-      resolveCollisions();
-    }
-
-    if (sprinting && !crawl) player.stamina = Math.max(0, player.stamina - dt * 0.16);
-  } else {
-    player.stamina = Math.min(1, player.stamina + dt * 0.1);
-  }
-
-  if (world?.bounds) {
-    player.pos.x = clamp(player.pos.x, world.bounds.minX, world.bounds.maxX);
-    player.pos.z = clamp(player.pos.z, world.bounds.minZ, world.bounds.maxZ);
-  }
-  player.pos.y = 0;
-
-  if (moving) {
-    player.bobTime += dt * (crawl ? 7 : sprinting ? 12 : 8.5);
-    player.stepTimer -= dt;
-    if (player.stepTimer <= 0) {
-      audio.step(sprinting || crawl);
-      player.stepTimer = crawl ? 0.72 : sprinting ? 0.3 : 0.48;
-    }
-  } else {
-    player.bobTime *= 0.94;
-    player.stepTimer = 0;
-  }
-
-  const bob = moving ? Math.sin(player.bobTime) * (crawl ? 0.007 : 0.013) : 0;
-  camera.position.set(player.pos.x, player.height + bob, player.pos.z);
-  camera.rotation.set(player.pitch, player.yaw, 0, "YXZ");
-  flashlight.intensity = player.flashlightOn ? 32.0 : 0;
-}
-
-function resolveCollisions() {
-  if (!world?.colliders) return;
-  const r = 0.3;
-  const p = player.pos;
-  for (const c of world.colliders) {
-    if (p.x + r > c.minX && p.x - r < c.maxX && p.z + r > c.minZ && p.z - r < c.maxZ) {
-      const penX = Math.min(p.x + r - c.minX, c.maxX - (p.x - r));
-      const penZ = Math.min(p.z + r - c.minZ, c.maxZ - (p.z - r));
-      if (penX < penZ) {
-        const cx = (c.minX + c.maxX) / 2;
-        p.x = p.x < cx ? c.minX - r : c.maxX + r;
-      } else {
-        const cz = (c.minZ + c.maxZ) / 2;
-        p.z = p.z < cz ? c.minZ - r : c.maxZ + r;
-      }
-    }
-  }
-}
-
-function animateTenant(tenant, time, intensity = 1) {
-  if (!tenant) return;
-  const rig = tenant.userData?.tenant;
-  if (!rig) return;
-  if (rig.baseY == null) rig.baseY = tenant.position.y;
-  const phase = rig.phase || 0;
-  const sway = Math.sin(time * 0.9 + phase);
-  const slow = Math.sin(time * 0.42 + phase);
-  if (rig.head) {
-    rig.head.rotation.z = sway * 0.07 * intensity;
-    rig.head.rotation.x = slow * 0.045 * intensity;
-  }
-  if (rig.neck) rig.neck.rotation.z = sway * 0.025 * intensity;
-  if (rig.arms) {
-    const left = rig.arms[0];
-    const right = rig.arms[1];
-    if (left) {
-      left.rotation.z = 0.06 + Math.sin(time * 0.75 + phase) * 0.06 * intensity;
-      left.rotation.x = Math.sin(time * 0.5 + phase + 1) * 0.05 * intensity;
-    }
-    if (right) {
-      right.rotation.z = -0.06 + Math.sin(time * 0.68 + phase + 2) * 0.06 * intensity;
-      right.rotation.x = Math.sin(time * 0.44 + phase) * 0.05 * intensity;
-    }
-  }
-  tenant.rotation.z = sway * 0.008 * intensity;
-  tenant.position.y = (rig.baseY || 0) + Math.sin(time * 1.25 + phase) * 0.006 * intensity;
-}
-
-function updateCityNpcs(dt, npcs) {
-  if (!npcs || !npcs.length) return;
-  const now = performance.now();
-  let near = null;
-  let nearD = Infinity;
-  for (const npc of npcs) {
-    const g = npc.group;
-    if (!g) continue;
-    if (npc.route && npc.route.length > 1) {
-      const target = npc.route[npc.idx % npc.route.length];
-      const tx = Array.isArray(target) ? target[0] : target.x;
-      const tz = Array.isArray(target) ? target[1] : target.z;
-      const dx = tx - g.position.x;
-      const dz = tz - g.position.z;
-      const d = Math.hypot(dx, dz);
-      if (d < 0.12) {
-        npc.idx = (npc.idx + 1) % npc.route.length;
-      } else {
-        g.position.x += (dx / d) * npc.speed * dt;
-        g.position.z += (dz / d) * npc.speed * dt;
-        g.rotation.y = Math.atan2(dx, dz);
-      }
-    } else {
-      g.position.y = Math.sin(now * 0.0018 + npc.idx) * 0.006;
-    }
-    const pd = distXZ(player.pos, g.position);
-    if (pd < 2.5) {
-      const target = new THREE.Vector3(g.position.x, 1.42, g.position.z);
-      if (lookDot(target) > 0.15 && pd < nearD) {
-        near = npc;
-        nearD = pd;
-      }
-    }
-  }
-  if (near && now > (near.nextTalk || 0) && !dialogueOpen) {
-    near.nextTalk = now + 14000;
-    const lines = near.lines || [];
-    if (lines.length) {
-      ui.speak(near.name, lines[Math.floor(Math.random() * lines.length)], 3000);
-    }
-  }
-}
-
-function updateKryl(dt) {
-  if (!world || !kryl) return;
-  player.forcedCrawl = false;
-  updatePlayer(dt);
-  if (kryl.npcs) updateCityNpcs(dt, kryl.npcs);
-  if (dialogueOpen) return;
-
-  const refs = world.refs;
-  kryl.nearTokar = distXZ(player.pos, refs.tokar.position) < 2.2;
-  kryl.nearVent = distXZ(player.pos, refs.ventDoor) < 2.35;
-
-  if (kryl.nearTokar && !kryl.talked) {
-    startDialogue();
-    return;
-  }
-  if (kryl.talked && kryl.nearVent) {
-    enterVentFromKryl();
-    return;
-  }
-  ui.prompt(null);
-}
-
-function updateVent(dt) {
-  if (!world || !vent) return;
-
-  if (vent.search) {
-    vent.search.t += dt;
-    if (vent.search.t >= vent.search.duration) {
-      vent.search = null;
-      vent.looted = true;
-      bodyLooted = true;
-      player.frozen = false;
-      player.reserve.pistol += 8;
-      player.ammo = Math.min(WEAPONS.pistol.cap, player.ammo + 8);
-      player.mags.pistol = player.ammo;
-      mgr += 6;
-      audio.click();
-      spawnCollectBurst(world.refs.bodyPos, 0xffd27a, 0.7);
-    }
-    return;
-  }
-
-  if (vent.warning > 0) {
-    vent.warning -= dt;
-    player.frozen = true;
-    addShake(0.018, 0.2);
-    if (vent.warning <= 0) beginJumpscare();
-    return;
-  }
-
-  const zBefore = player.pos.z;
-  player.forcedCrawl = zBefore < -2.2 && zBefore > -5.4;
-  updatePlayer(dt);
-  const z = player.pos.z;
-
-  if (!vent.triggered && z < -6.6) {
-    vent.triggered = true;
-    vent.warning = 1.0;
-    player.frozen = true;
-    audio.scrape();
-    addShake(0.025, 1.0);
-    ui.subtitle("Something runs on metal above you.", 1800);
-    return;
-  }
-
-  const refs = world.refs;
-  vent.nearBody = !vent.looted && distXZ(player.pos, refs.bodyPos) < 1.9;
-  vent.nearExit = distXZ(player.pos, refs.exit) < 2.2;
-
-  if (vent.nearBody && !vent.search) beginSearch();
-  if (vent.crawlerKilled && vent.nearExit && !vent.endTransition) openEnd();
-}
-
-function updateExplore(dt) {
-  if (!level || state !== "explore") return;
-  if (shopOpen) return;
-  if (level.transitioning) return;
-  player.forcedCrawl = levelId === "last_crawl";
-  updatePlayer(dt);
-  if (state !== "explore") return;
-  updateEnemies(dt);
-  if (state !== "explore") return;
-  updateAmbientCrawler(dt);
-  if (level.npcs) updateCityNpcs(dt, level.npcs);
-
-  if (level.data.refs?.fan && level.fanOn) level.data.refs.fan.rotation.z += dt * 10;
-  const beacon = level.data.refs?.shopBeacon;
-  if (beacon) {
-    beacon.rotation.y += dt * 1.7;
-    beacon.position.y = (beacon.userData.baseY ?? beacon.position.y) + Math.sin(performance.now() * 0.0022) * 0.07;
-  }
-
-  const flicker = level.data.refs?.flickerLights;
-  if (flicker) {
-    const now = performance.now() * 0.001;
-    for (const f of flicker) {
-      const blink = Math.sin(now * 11 + f.phase) > 0.972 ? 0.12 : 1;
-      f.light.intensity = f.base * (0.78 + 0.22 * Math.sin(now * f.speed + f.phase)) * blink;
-    }
-  }
-  if (level.data.refs?.motes) level.data.refs.motes.rotation.y += dt * 0.01;
-  const heartLight = level.data.refs?.heartLight;
-  if (heartLight) {
-    const now = performance.now() * 0.001;
-    const pulse = 1 + Math.sin(now * 2.2) * 0.08;
-    heartLight.intensity = 6.5 + Math.sin(now * 2.2) * 2.2;
-    if (level.data.refs.heart) level.data.refs.heart.scale.set(1.1 * pulse, 1.3 * pulse, 1.1 * pulse);
-  }
-
-  level.ambientTimer -= dt;
-  if (level.ambientTimer <= 0) {
-    level.ambientTimer = 24 + Math.random() * 34;
-    const r = Math.random();
-    if (r < 0.28 && ["warren", "flooded", "lair"].includes(levelId) && !ambientCrawler) {
-      startCeilingCrawler();
-    } else {
-      if (r < 0.6) audio.whisper();
-      else if (r < 0.85) audio.scrape();
-      else audio.metal();
-      addShake(0.008, 0.35);
-      if (Math.random() < 0.34) {
-        const lines = [
-          "Something draws a breath behind the wall.",
-          "The vent creaks above your head.",
-          "You hear fingers drag across metal.",
-          "The dark shifts. It was already dark.",
-        ];
-        ui.subtitle(lines[Math.floor(Math.random() * lines.length)], 2300);
-      }
-    }
-  }
-
-  for (const t of level.triggers) {
-    if (t.fired) continue;
-    if (distXZ(player.pos, t.pos) > t.radius) continue;
-    t.fired = true;
-    if (t.kind === "vision") {
-      startVision(t.visionId, t);
-      return;
-    }
-    if (t.kind === "crawler") {
-      triggerCrawlerJumpscare(t.crawler, () => {
-        mgr += 8;
-        if (t.crawler) t.crawler.visible = false;
-        ui.subtitle("Crawler down. +8 MGR", 1800);
-      });
-      return;
-    }
-    if (t.kind === "nest") {
-      startNestEnding();
-      return;
-    }
-    if (t.kind === "sighting") {
-      if (t.target) {
-        t.target.visible = true;
-        t.target.userData.revealTime = performance.now() + 1700;
-      }
-      audio.whisper();
-      ui.subtitle("Someone is standing at the end of the vent.", 2400);
-      return;
-    }
-  }
-
-  const nowT = performance.now() * 0.001;
-  for (const t of level.data.refs?.watchers || []) animateTenant(t, nowT, 1.05);
-  for (const t of level.data.refs?.tenants || []) animateTenant(t, nowT, 0.9);
-
-  const sightings = level.data.refs?.sightings;
-  if (sightings) {
-    for (const s of sightings) {
-      if (!s.visible) continue;
-      if ((s.userData?.vanishT || 0) > 0) {
-        s.userData.vanishT -= dt;
-        const k = Math.max(0, s.userData.vanishT / 0.45);
-        s.scale.setScalar(Math.max(0.01, k));
-        s.position.y = (s.userData.vanishBaseY || 0) + (1 - k) * 0.75;
-        if (s.userData.vanishT <= 0) {
-          s.visible = false;
-          s.scale.setScalar(1);
-        }
-        continue;
-      }
-      animateTenant(s, nowT + (s.userData.tenant?.phase || 0), 1.15);
-      if ((s.userData?.revealTime || 0) > performance.now()) continue;
-      if (distXZ(player.pos, s.position) > 8) continue;
-      const targetYaw = Math.atan2(player.pos.x - s.position.x, player.pos.z - s.position.z);
-      s.rotation.y = lerpAngle(s.rotation.y, targetYaw, Math.min(1, dt * 0.9));
-      const target = new THREE.Vector3(s.position.x, 1.75, s.position.z);
-      if (lookDot(target) > 0.985) {
-        s.userData.vanishT = 0.45;
-        s.userData.vanishBaseY = s.position.y;
-        audio.whisper();
-        addShake(0.008, 0.2);
-        ui.subtitle("There was nothing there.", 1700);
-      }
-    }
-  }
-
-  autoInteractLevel(dt);
-  updateDoorIndicators();
-  level.near = findNearInteractable();
-  ui.prompt(null);
-}
-
-function startCeilingCrawler() {
-  if (!worldGroup) return;
-  const c = makeCrawler();
-  const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
-  const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
-  const base = player.pos.clone().addScaledVector(fwd, 4.2);
-  c.position.set(base.x, 2.15, base.z);
-  c.rotation.y = player.yaw + Math.PI;
-  c.rotation.z = Math.PI;
-  c.scale.setScalar(1.15);
-  worldGroup.add(c);
-  ambientCrawler = { group: c, t: 0, dir: Math.random() < 0.5 ? -1 : 1, right };
-  audio.scrape();
-  addShake(0.012, 0.5);
-  ui.subtitle("Something moves across the ceiling.", 2000);
-}
-
-function updateAmbientCrawler(dt) {
-  if (!ambientCrawler) return;
-  ambientCrawler.t += dt;
-  const a = ambientCrawler;
-  a.group.position.addScaledVector(a.right, dt * 2.6 * a.dir);
-  a.group.rotation.z = Math.PI + Math.sin(a.t * 14) * 0.05;
-  a.group.rotation.y += dt * 0.4 * a.dir;
-  if (a.t > 2.0) {
-    worldGroup?.remove(a.group);
-    disposeGroup(a.group);
-    ambientCrawler = null;
-  }
-}
-
-function blockAt(x, z, pad = 0.2) {
-  if (!level?.data?.colliders) return false;
-  for (const c of level.data.colliders) {
-    if (x > c.minX - pad && x < c.maxX + pad && z > c.minZ - pad && z < c.maxZ + pad) return true;
-  }
-  return false;
-}
-
-function lineOfSight(ax, az, bx, bz) {
-  const dist = Math.hypot(bx - ax, bz - az);
-  const steps = Math.ceil(dist / 0.25);
-  for (let i = 1; i < steps; i++) {
-    const k = i / steps;
-    if (blockAt(ax + (bx - ax) * k, az + (bz - az) * k, 0.1)) return false;
-  }
+function triggerScare(kind = "crawler", opts = {}) {
+  if (game.scare.active) return false;
+  if (!opts.force && (!isPlaying() || game.paused || game.menu || game.scare.cooldown > 0)) return false;
+  const head = getScareHead(kind);
+  const rig = head.userData.rig;
+  activeScareHead = head;
+  head.visible = true;
+  head.position.set(0, kind === "brood" ? 0.02 : -0.01, kind === "tenant" ? -0.98 : kind === "brood" ? -1.18 : -1.02);
+  head.rotation.set(0, 0, 0);
+  head.scale.setScalar(kind === "tenant" ? 0.86 : kind === "brood" ? 0.9 : 0.82);
+  if (rig?.jaw) rig.jaw.rotation.x = 0.08;
+  const backdrop = getScareBackdrop();
+  backdrop.visible = true;
+  camera.add(backdrop);
+  camera.add(head);
+  game.scare.active = true;
+  game.scare.type = kind;
+  game.scare.lastType = kind;
+  game.scare.t = 0;
+  game.scare.baseZ = kind === "tenant" ? -0.98 : kind === "brood" ? -1.18 : -1.02;
+  game.scare.dur = opts.dur || (kind === "brood" ? 1.45 : kind === "tenant" ? 1.25 : 1.05);
+  game.scare.count += 1;
+  game.invuln = Math.max(game.invuln, game.scare.dur + 0.35);
+  game.shake = Math.max(game.shake, kind === "brood" ? 1.6 : 1.15);
+  document.body.classList.add("scare-on");
+  if (typeof audio.scareSting === "function") audio.scareSting(kind);
   return true;
 }
 
-function updateEnemies(dt) {
-  if (!level?.data?.enemies) return;
-  for (const enemy of level.data.enemies) {
-    if (enemy.dead) {
-      if (enemy.group.visible) {
-        enemy.deathT = (enemy.deathT || 0) + dt;
-        enemy.group.rotation.z = Math.min(1.35, enemy.deathT * 4.5);
-        enemy.group.position.y = Math.max(0, 0.08 - enemy.deathT * 0.12);
-      }
-      continue;
-    }
-    const group = enemy.group;
-    const d = distXZ(player.pos, group.position);
-    if (d > enemy.alertRange) continue;
-    const canSee = lineOfSight(group.position.x, group.position.z, player.pos.x, player.pos.z);
-
-    const dx = player.pos.x - group.position.x;
-    const dz = player.pos.z - group.position.z;
-    group.rotation.y = Math.atan2(dx, dz);
-
-    if (enemy.type === "scavenger") {
-      if (d > 2.5 && canSee) {
-        const s = enemy.speed * dt;
-        const nx = group.position.x + (dx / Math.max(0.001, d)) * s;
-        const nz = group.position.z + (dz / Math.max(0.001, d)) * s;
-        if (!blockAt(nx, nz, 0.3)) {
-          group.position.x = nx;
-          group.position.z = nz;
-        } else {
-          if (!blockAt(nx, group.position.z, 0.3)) group.position.x = nx;
-          else if (!blockAt(group.position.x, nz, 0.3)) group.position.z = nz;
-        }
-      }
-      enemy.timer -= dt;
-      if (enemy.timer <= 0 && d < enemy.attackRange && canSee) {
-        enemy.timer = enemy.cooldown;
-        audio.noise({ duration: 0.1, gain: 0.1, type: "bandpass", freq: 800, q: 0.8 });
-        audio.tone({ freq: 120, endFreq: 60, duration: 0.12, type: "triangle", gain: 0.05 });
-        hurtPlayer(enemy.damage);
-        if (state !== "explore") return;
-      }
-    } else {
-      if (d > enemy.attackRange && canSee) {
-        const s = enemy.speed * dt;
-        const nx = group.position.x + (dx / Math.max(0.001, d)) * s;
-        const nz = group.position.z + (dz / Math.max(0.001, d)) * s;
-        if (!blockAt(nx, nz, 0.24)) {
-          group.position.x = nx;
-          group.position.z = nz;
-        } else {
-          if (!blockAt(nx, group.position.z, 0.24)) group.position.x = nx;
-          else if (!blockAt(group.position.x, nz, 0.24)) group.position.z = nz;
-        }
-        group.position.y = enemy.baseY + Math.sin(performance.now() * 0.02) * 0.02;
-      } else {
-        enemy.timer -= dt;
-        if (enemy.timer <= 0 && d < enemy.attackRange + 0.3 && canSee) {
-          enemy.timer = enemy.cooldown;
-          audio.rat();
-          hurtPlayer(enemy.damage);
-          if (state !== "explore") return;
-        }
-      }
-    }
-    if (level.data.bounds) {
-      group.position.x = clamp(group.position.x, level.data.bounds.minX + 0.4, level.data.bounds.maxX - 0.4);
-      group.position.z = clamp(group.position.z, level.data.bounds.minZ + 0.4, level.data.bounds.maxZ - 0.4);
-    }
+function updateScare(dt) {
+  game.scare.cooldown = Math.max(0, game.scare.cooldown - dt);
+  if (!game.scare.active) return;
+  game.scare.t += dt;
+  const t = game.scare.t;
+  const head = activeScareHead;
+  if (head) {
+    const rig = head.userData.rig;
+    const p = clamp(t / game.scare.dur, 0, 1);
+    const lunge = Math.sin(Math.min(1, p * 1.35) * Math.PI);
+    head.position.x = Math.sin(t * 61) * 0.012;
+    head.position.y = (game.scare.type === "brood" ? 0.02 : -0.01) + Math.sin(t * 47) * 0.012;
+    head.position.z = (game.scare.baseZ || -1.02) + lunge * 0.11;
+    head.rotation.z = Math.sin(t * 38) * 0.035;
+    head.rotation.x = Math.sin(t * 29) * 0.02;
+    head.scale.setScalar((game.scare.type === "tenant" ? 0.86 : game.scare.type === "brood" ? 0.9 : 0.82) * (1.0 + lunge * 0.06));
+    if (rig?.jaw) rig.jaw.rotation.x = 0.12 + Math.max(0, Math.sin(t * 34)) * (game.scare.type === "tenant" ? 0.55 : 0.7);
+  }
+  if (t >= game.scare.dur) {
+    game.scare.active = false;
+    game.scare.cooldown = 48 + Math.random() * 24;
+    removeScareHead();
+    document.body.classList.remove("scare-on");
+  }
+}
+function isPlaying() {
+  return game.state === "playing";
+}
+function canSimulate() {
+  return game.state === "playing" && !game.paused && !game.menu && !ui.isDialogueOpen();
+}
+function addItem(item, amount = 1) {
+  if (!(item in game.inventory)) game.inventory[item] = 0;
+  game.inventory[item] += amount;
+  ui.pulseResource(item, amount);
+}
+function takeItem(item, amount = 1) {
+  if ((game.inventory[item] || 0) < amount) return false;
+  game.inventory[item] -= amount;
+  return true;
+}
+function toast(text, tone = "") {
+  // The game is wordless now. Pickups read through icons, bars, and sound.
+}
+function showHint(text, seconds = 9) {
+  // Only the pointer-lock prompt survives. Everything else is environmental.
+  if (!/^CLICK/.test(text)) return;
+  game.hintText = text;
+  game.hintUntil = game.playSeconds + seconds;
+  ui.setHint(text);
+}
+function hideHint() {
+  game.hintText = "";
+  ui.setHint("");
+}
+function requestLock() {
+  if (!canvas.requestPointerLock || document.pointerLockElement === canvas) return;
+  try {
+    const result = canvas.requestPointerLock();
+    if (result && result.catch) result.catch(() => {});
+  } catch {
+    // The player can click the canvas to acquire the lock.
+  }
+}
+function releaseLock() {
+  if (document.pointerLockElement) {
+    try { document.exitPointerLock(); } catch {}
+  }
+}
+function clearKeys() {
+  keys.clear();
+}
+function setPaused(paused) {
+  game.paused = paused;
+  if (paused) {
+    clearKeys();
+    player.jumpQueued = false;
+    ui.setPrompt(null);
+    ui.setCrosshair(null);
+  }
+}
+function lockMenu(menu) {
+  game.menu = menu;
+  setPaused(true);
+  clearKeys();
+  releaseLock();
+  document.body.classList.add("menu-open");
+}
+function unlockMenu() {
+  game.menu = null;
+  document.body.classList.remove("menu-open");
+}
+function attemptResume() {
+  if (game.state !== "playing" || game.menu || ui.isDialogueOpen()) return;
+  if (document.pointerLockElement === canvas) {
+    setPaused(false);
+    hideHint();
+  } else {
+    setPaused(true);
+    showHint("CLICK TO LOOK · WASD TO MOVE", 9999);
   }
 }
 
-function findNearInteractable() {
-  if (!level?.data?.interactables) return null;
+function nearestLitFire(x, z) {
   let best = null;
-  let bestD = Infinity;
-  for (const item of level.data.interactables) {
-    if (item.group && !item.group.visible) continue;
-    if (item.looted) continue;
-    if (item.used) continue;
-    const d = distXZ(player.pos, item.pos);
-    if (d <= item.radius && d < bestD) {
-      best = item;
-      bestD = d;
-    }
+  for (const fire of world.campfires) {
+    if (!fire.lit) continue;
+    const d = Math.hypot(x - fire.x, z - fire.z);
+    if (!best || d < best.d) best = { fire, d };
   }
   return best;
 }
 
-function requirementMet(item) {
-  if (!item.requirement) return true;
-  if (item.requirement === "fuses") return level.fuses >= (item.required ?? 3);
-  if (item.requirement === "valves") return level.valves >= (item.required ?? 3);
-  if (item.requirement === "console") return !!level.fanOn;
-  if (item.requirement === "radio") return !!level.radioUsed;
-  return false;
+function isNearBunker() {
+  return (
+    world.isInsideBunker(player.pos.x, player.pos.z) ||
+    Math.hypot(player.pos.x - world.bunker.x, player.pos.z - world.bunker.z) < 42
+  );
 }
 
-function updateDoorIndicators() {
-  const door = level?.door;
-  if (!door?.pips) return;
-  const item = level.doorItem;
-  let done = 0;
-  const total = 3;
-  if (item?.requirement === "fuses") done = Math.min(total, level.fuses);
-  else if (item?.requirement === "valves") done = Math.min(total, level.valves);
-  else if (item?.requirement === "console") done = level.fanOn ? total : 0;
-  else if (item?.requirement === "radio") done = level.radioUsed ? total : 0;
-  else done = total;
-  const ready = item ? requirementMet(item) : true;
-  for (let i = 0; i < door.pips.length; i++) {
-    const pip = door.pips[i];
-    if (!pip?.material?.color) continue;
-    pip.material.color.setHex(i < done ? 0x8fe08a : 0x6a2018);
-  }
-  if (door.statusLamp?.material?.color) {
-    door.statusLamp.material.color.setHex(ready ? 0x8fe08a : 0xb33a24);
-  }
+function refreshBunkerCard() {
+  const show = isNearBunker() || game.nightActive;
+  ui.setObjectiveVisible(show);
+  const b = game.bunker;
+  if (world.setBunkerDoorHealth) world.setBunkerDoorHealth(b.door / b.doorMax);
+  if (!show) return;
+  ui.setBunkerCard({ bunker: b });
 }
 
-function autoInteractLevel(dt) {
-  if (!level || level.transitioning || shopOpen || state !== "explore") return;
-  if (level.autoCooldown > 0) {
-    level.autoCooldown = Math.max(0, level.autoCooldown - dt);
+function refreshObjective() {
+  refreshBunkerCard();
+}
+
+function updateTasks() {
+  const tasks = [];
+  if (game.underground) {
+    tasks.push({ icon: "arrow", text: "FIND THE WAY OUT" });
+    if (!game.lampOn && game.stats.lamp > 0) tasks.push({ icon: "lamp", text: "LIGHT THE FIRE LAMP" });
+  }
+  if (!game.flags.metTokar && !game.nightActive) tasks.push({ icon: "trade", text: "TALK TO TOKAR" });
+  if (game.nightActive) {
+    if (!world.bunkerDoorClosed()) tasks.push({ icon: "bunker", text: "CLOSE THE BLAST DOOR" });
+    tasks.push({ icon: "moon", text: "HOLD UNTIL DAWN" });
+  } else {
+    if (game.bunker.door < game.bunker.doorMax - 4) tasks.push({ icon: "bunker", text: "PATCH THE BLAST DOOR" });
+    if (game.bunker.air < 45) tasks.push({ icon: "fuse", text: "CLEAR THE AIR VENT" });
+    if (game.bunker.power < 55) tasks.push({ icon: "battery", text: "REFUEL THE GENERATOR" });
+    if (game.bunker.supplies < 50) tasks.push({ icon: "food", text: "STOCK THE LARDER" });
+    if (tasks.length < 3) tasks.push({ icon: "parts", text: "FIND MACHINE PARTS" });
+  }
+  if (!tasks.length) tasks.push({ icon: "moon", text: "SURVIVE THE NIGHT" });
+  ui.setTasks(tasks);
+}
+
+// ---------------------------------------------------------------------------
+// Run reset and title
+// ---------------------------------------------------------------------------
+
+function resetRun() {
+  game.state = "starting";
+  game.paused = true;
+  game.menu = null;
+  game.hour = START_HOUR;
+  game.day = 1;
+  game.playSeconds = 0;
+  game.stats = { health: 100, hunger: 78, thirst: 74, warmth: 100, stamina: 100, battery: 100, lamp: 100 };
+  game.inventory = { wood: 8, stone: 6, fiber: 5, berries: 2, rawMeat: 0, cookedMeat: 1, scrap: 12, parts: 0, medkit: 1, bandage: 2 };
+  game.unlocked = { hatchet: true, spear: false, coat: false };
+  game.equipped = "hatchet";
+  game.discovered = new Set(["camp"]);
+  game.flags = {
+    metTokar: false,
+    metVera: false,
+    night: false,
+    wreckTrigger: false,
+    bunkerTrigger: false,
+    caveEntered: false,
+    breach: false,
+  };
+  game.bunker = {
+    door: 72,
+    doorMax: 100,
+    air: 58,
+    airMax: 100,
+    power: 100,
+    supplies: 40,
+    doorLevel: 0,
+    filterLevel: 0,
+    lastAttack: 0,
+    attackCount: 0,
+  };
+  game.nightsSurvived = 0;
+  game.nightNumber = 1;
+  game.nightActive = false;
+  game.titanDread = 0;
+  game.bunkerFlicker = 0;
+  game.doorCycle = 0;
+  game.siege = { crawlerTimer: 9, tenantTimer: 14, variantSpawned: false };
+  game.scare = { active: false, type: "", t: 0, dur: 1.15, cooldown: 0, lastType: "", count: 0 };
+  removeScareHead();
+  document.body.classList.remove("scare-on");
+  game.underground = false;
+  game.caveScares = {};
+  game.caveScareTimer = 0;
+  game.caveDarkUntil = 0;
+  game.caveTriggers = {};
+  game.campsTriggered = {};
+  game.repairs = 0;
+  game.kills = 0;
+  game.deaths = 0;
+  game.spawnTimer = 0;
+  game.tenantTimer = 0;
+  game.invuln = 0;
+  game.shake = 0;
+  game.flashlightOn = false;
+  game.lampOn = false;
+  game.attackCooldown = 0;
+  game.viewSwing = 0;
+  game.hintText = "";
+  game.hintUntil = 0;
+  game.lastHour = START_HOUR;
+  game.damageTaken = 0;
+  game.scrapFound = 0;
+  game._swimHinted = false;
+  game.lastHud = 0;
+  game.lastObjective = 0;
+  game.lastTasks = 0;
+  game.lastPrompt = 0;
+  game.lastAudioEnv = 0;
+  game.lastDiscovery = 0;
+  game.deathReason = "";
+  game._doorWarn = 0;
+  game._airWarnCue = 0;
+  game._powerWarnCue = 0;
+  game._openDoorWarnCue = 0;
+  game._airWarn = 0;
+  clearMonsters(false);
+  clearTenants(false);
+  clearTitan();
+  for (const e of game.effects) scene.remove(e);
+  game.effects = [];
+  world.setStorm(false);
+  world.setBunkerDoorClosed(false);
+  world.setHour(START_HOUR);
+  world.state.clock = 0;
+  const spawn = world.getSpawn();
+  player.pos.copy(spawn);
+  player.yaw = 0;
+  player.pitch = 0;
+  player.bobTime = 0;
+  player.stepDist = 0;
+  player.moving = false;
+  player.sprinting = false;
+  player.wading = false;
+  player.swimming = false;
+  player.vy = 0;
+  player.grounded = true;
+  player.jumpQueued = false;
+  player.wasInWater = false;
+  player.camY = spawn.y;
+  world.setUnderground(false);
+  world.setCaveLights(true);
+  if (world.flashlight) {
+    world.flashlight.visible = false;
+    world.flashlight.intensity = 0;
+  }
+  updateViewModel();
+  ui.updateVitals(game.stats, game.inventory, game.equipped, game.unlocked);
+  ui.setTime(game.hour, game.day, game.nightNumber);
+  ui.setCompass(player.yaw, []);
+  ui.setDread(0);
+  ui.setTasks([]);
+  refreshBunkerCard();
+}
+
+function startGame() {
+  if (game.state !== "title") return;
+  game.state = "starting";
+  ui.fade(true, 120);
+  resetRun();
+  ui.hideTitle();
+  ui.showHud(true);
+  ui.hideDeath();
+  ui.hideWin();
+  game.state = "playing";
+  game.playSeconds = 0;
+  game.paused = false;
+  ui.setPrompt(null);
+  ui.chapter("DAY ONE", "THE BUNKER", "THE STORM IS COMING");
+  showHint("WASD MOVE · SPACE JUMP · SHIFT SPRINT · E INTERACT", 20);
+  ui.subtitle("TOKAR", "You're awake. Door's holding. We need supplies and spare parts before dark.", 6500);
+  refreshBunkerCard();
+  audio.setEnvironment({ night: 0, storm: 0, fire: 1, health: 100, finale: false, shore: 0 });
+  // Both of these have to happen inside the original click/keypress so the
+  // browser grants pointer lock and starts the audio context.
+  requestLock();
+  audio.init();
+  setTimeout(() => ui.fade(false, 700), 160);
+  setTimeout(() => {
+    if (game.state === "playing" && !game.menu && !ui.isDialogueOpen() && document.pointerLockElement !== canvas) {
+      setPaused(true);
+      showHint("CLICK TO LOOK · WASD TO MOVE", 9999);
+    }
+  }, 500);
+}
+
+function updateTitle(dt) {
+  game.titleTime += dt;
+  world.setHour(18.05);
+  world.update(dt, titleFocus);
+  const a = 0.92 + Math.sin(game.titleTime * 0.018) * 0.16 + game.titleTime * 0.0015;
+  const r = 470 + Math.sin(game.titleTime * 0.014) * 25;
+  const sx = Math.cos(a) * r;
+  const sz = Math.sin(a) * r;
+  camera.position.set(sx, 170 + Math.sin(game.titleTime * 0.04) * 8, sz);
+  camera.lookAt(0, 14, -25);
+  // The title shot is staged clearer than the in-game weather.
+  if (scene.fog) scene.fog.density = 0.0024;
+}
+
+// ---------------------------------------------------------------------------
+// Player movement and survival
+// ---------------------------------------------------------------------------
+
+function updatePlayerVertical(dt) {
+  const ground = world.floorAt(player.pos.x, player.pos.z, player.pos.y);
+  const water = world.waterLevelAt(player.pos.x, player.pos.z, player.pos.y);
+  const depth = water != null ? water - ground : 0;
+  const wasSwimming = player.swimming;
+  const swimNow = water != null && depth > 1.0 && player.pos.y < water - 0.35;
+  const inWater = water != null && ground < water - 0.02 && player.pos.y < water + 0.2;
+  player.swimming = swimNow;
+  player.wading = inWater && !swimNow;
+
+  if (swimNow) {
+    player.grounded = false;
+    player.vy = 0;
+    const target = water - 1.22;
+    player.pos.y = lerp(player.pos.y, target, 1 - Math.exp(-dt * 6));
+    if (!wasSwimming) {
+      audio.splash();
+      game.shake = Math.max(game.shake, 0.14);
+      player.stepDist = 0;
+      if (!game._swimHinted) {
+        game._swimHinted = true;
+        showHint("SWIMMING · WASD TO SWIM · SHIFT TO SWIM FASTER", 10);
+      }
+    }
+    player.wasInWater = true;
+    player.bobTime += dt * (player.moving ? 5.5 : 2.0);
     return;
   }
 
-  const priority = { fuse: 0, valve: 0, console: 0, pickup: 1, note: 1, body: 1, radio: 1 };
-  let target = null;
-  let targetPriority = 9;
-  let targetDist = Infinity;
+  if (wasSwimming) audio.splash();
+  if (player.jumpQueued && player.grounded) {
+    player.vy = 5.15;
+    player.grounded = false;
+    audio.jump();
+  }
+  player.jumpQueued = false;
 
-  for (const item of level.data.interactables) {
-    if (item.kind === "shop" || item.kind === "door" || item.kind === "exit") continue;
-    if (item.group && !item.group.visible) continue;
-    if (item.used || item.looted) continue;
-    const p = priority[item.kind] ?? 2;
-    const d = distXZ(player.pos, item.pos);
-    if (d > item.radius) continue;
-    if (p < targetPriority || (p === targetPriority && d < targetDist)) {
-      target = item;
-      targetPriority = p;
-      targetDist = d;
-    }
+  // Climb out of water and over small ledges without a ladder.
+  if (player.vy <= 0 && ground > player.pos.y && ground - player.pos.y <= 2.25) {
+    player.pos.y = ground;
+    player.vy = 0;
+    player.grounded = true;
+    return;
   }
 
-  if (!target) {
-    for (const item of level.data.interactables) {
-      if (item.kind !== "door" && item.kind !== "exit") continue;
-      if (level.transitioning) return;
-      if (!requirementMet(item)) continue;
-      if (distXZ(player.pos, item.pos) <= item.radius) {
-        target = item;
-        break;
+  if (player.grounded) {
+    if (ground >= player.pos.y - 0.55) {
+      player.pos.y = ground;
+      player.vy = 0;
+    } else {
+      player.grounded = false;
+      player.vy = 0;
+    }
+  }
+  if (!player.grounded) {
+    player.vy -= 15.5 * dt;
+    player.pos.y += player.vy * dt;
+    if (player.pos.y <= ground) {
+      const impact = -player.vy;
+      player.pos.y = ground;
+      player.vy = 0;
+      player.grounded = true;
+      if (impact > 3.4) {
+        audio.land();
+        game.shake = Math.max(game.shake, Math.min(0.5, impact * 0.045));
       }
     }
   }
+}
 
-  if (!target) return;
-  const kind = target.kind;
-  interactLevel(target);
-  level.autoCooldown = kind === "door" || kind === "exit" ? 0.85 : 0.32;
-  if (kind !== "door" && kind !== "exit") {
-    const color = kind === "fuse" || kind === "console" ? 0xffd27a
-      : kind === "valve" ? 0x8fe0c0
-      : kind === "body" ? 0xd06a3a
-      : kind === "radio" ? 0x9bc17a
-      : 0xb6d68f;
-    spawnCollectBurst(target.pos, color, 0.5);
+function movePlayer(dt) {
+  if (game.scare.active) {
+    player.moving = false;
+    player.sprinting = false;
+    return;
+  }
+  if (!isPlaying() || game.paused) return;
+  const forward = (keys.has("KeyW") ? 1 : 0) - (keys.has("KeyS") ? 1 : 0);
+  const strafe = (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0);
+  const sin = Math.sin(player.yaw);
+  const cos = Math.cos(player.yaw);
+  let dx = -sin * forward + cos * strafe;
+  let dz = -cos * forward - sin * strafe;
+  const len = Math.hypot(dx, dz);
+  const moving = len > 0.001;
+  if (moving) {
+    dx /= len;
+    dz /= len;
+  }
+  player.moving = moving;
+  const wantsSprint = moving && (keys.has("ShiftLeft") || keys.has("ShiftRight")) && game.stats.stamina > 1;
+  player.sprinting = wantsSprint;
+  let speed = 4.15;
+  if (player.swimming) speed = wantsSprint ? 4.25 : 2.7;
+  else if (player.wading) speed = wantsSprint ? 4.1 : 2.45;
+  else if (wantsSprint) speed = 6.35;
+  if (player.swimming && game.stats.stamina <= 1) speed *= 0.62;
+  if (wantsSprint) {
+    game.stats.stamina = Math.max(0, game.stats.stamina - (player.swimming ? 14 : 17) * dt);
+  } else if (player.swimming && moving) {
+    game.stats.stamina = Math.max(0, game.stats.stamina - 2.4 * dt);
+  } else if (!moving) {
+    game.stats.stamina = Math.min(100, game.stats.stamina + 13 * dt);
+  } else {
+    game.stats.stamina = Math.min(100, game.stats.stamina + 4.5 * dt);
+  }
+  const h0 = world.floorAt(player.pos.x, player.pos.z, player.pos.y);
+  if (!moving) {
+    player.stepDist = 0;
+    return;
+  }
+  const nextX = player.pos.x + dx * speed * dt;
+  const nextZ = player.pos.z + dz * speed * dt;
+  if (Math.hypot(nextX, nextZ) > 472) {
+    if (game.playSeconds - (game._tideWarn || -10) > 8) {
+      game._tideWarn = game.playSeconds;
+      toast("THE CURRENT TURNS YOU BACK", "warn");
+    }
+    return;
+  }
+  const nextH = world.floorAt(nextX, nextZ, player.pos.y);
+  const stepUp = nextH - h0;
+  if (!player.swimming && player.grounded && player.vy <= 0) {
+    if (world.slopeAt(nextX, nextZ) > 2.15 && stepUp > 0.025) return;
+    if (nextH > player.pos.y + 0.55) return;
+  }
+  if (!player.swimming && !player.grounded && nextH > player.pos.y + 0.35) return;
+  const proposed = tempVec.set(nextX, player.pos.y, nextZ);
+  world.resolveCollisions(proposed, 0.44);
+  const finalH = world.floorAt(proposed.x, proposed.z, player.pos.y);
+  if (!player.swimming && !player.grounded && player.vy > 0 && finalH > player.pos.y + 0.35) return;
+  const moved = Math.hypot(proposed.x - player.pos.x, proposed.z - player.pos.z);
+  player.pos.x = proposed.x;
+  player.pos.z = proposed.z;
+  player.bobTime += dt * (player.swimming ? 4.2 : wantsSprint ? 10.5 : 7.2);
+  player.stepDist += moved;
+  const stride = player.swimming ? 2.25 : wantsSprint ? 2.35 : 1.9;
+  if (player.stepDist > stride) {
+    player.stepDist = 0;
+    if (player.swimming) {
+      audio.swimStroke();
+    } else {
+      const inWater = world.waterLevelAt(player.pos.x, player.pos.z, player.pos.y) != null;
+      audio.step(inWater ? "water" : world.surfaceAt(player.pos.x, player.pos.z), wantsSprint);
+    }
   }
 }
 
-function promptFor(item) {
-  return "";
+function updateSurvival(dt) {
+  const nearFire = game.underground ? null : nearestLitFire(player.pos.x, player.pos.z);
+  const insideBunker = world.isInsideBunker(player.pos.x, player.pos.z);
+  const caveWarm = game.underground && world.caveMaze.warmSpots.some((s) => Math.hypot(player.pos.x - s.x, player.pos.z - s.z) < s.r);
+  const inFirelight = insideBunker || caveWarm || (nearFire && nearFire.d < nearFire.fire.safeRadius + 1.5);
+  const cold = (isNightNow() || world.storm) && !insideBunker;
+  const moving = player.moving;
+  const sprinting = player.sprinting;
+  game.stats.hunger = Math.max(0, game.stats.hunger - dt * (0.052 + (moving ? 0.012 : 0) + (sprinting ? 0.02 : 0)));
+  game.stats.thirst = Math.max(0, game.stats.thirst - dt * (0.068 + (moving ? 0.012 : 0) + (sprinting ? 0.022 : 0)));
+  if (inFirelight) {
+    game.stats.warmth = Math.min(100, game.stats.warmth + dt * 7.5);
+  } else if (cold) {
+    const coat = game.unlocked.coat ? 0.58 : 1;
+    const wet = player.wading || player.swimming ? 1.5 : 1;
+    game.stats.warmth = Math.max(0, game.stats.warmth - dt * 0.19 * coat * wet);
+  } else {
+    game.stats.warmth = Math.min(100, game.stats.warmth + dt * 1.1);
+  }
+  if (game.flashlightOn) {
+    game.stats.battery = Math.max(0, game.stats.battery - dt * 0.3);
+    if (game.stats.battery <= 0) {
+      game.flashlightOn = false;
+      world.flashlight.visible = false;
+      world.flashlight.intensity = 0;
+      toast("THE FLASHLIGHT DIES", "warn");
+    }
+  }
+  if (game.lampOn) {
+    game.stats.lamp = Math.max(0, game.stats.lamp - dt * 0.24);
+    if (game.stats.lamp <= 0) {
+      game.lampOn = false;
+      audio.error();
+    }
+  }
+  if (!sprinting) {
+    // Stamina recovery is handled in movePlayer so it only ticks while moving.
+  }
+  let drain = 0;
+  if (game.stats.hunger <= 0) drain += 0.75;
+  if (game.stats.thirst <= 0) drain += 0.9;
+  if (game.stats.warmth <= 0) drain += 1.1;
+  if (drain > 0) {
+    game.stats.health = Math.max(0, game.stats.health - dt * drain);
+    if (game.playSeconds - (game._starveWarn || -20) > 18) {
+      game._starveWarn = game.playSeconds;
+      if (game.stats.thirst <= 0) toast("YOUR THROAT IS DRY", "bad");
+      else if (game.stats.hunger <= 0) toast("YOU NEED FOOD", "bad");
+      else toast("THE COLD IS IN YOUR BONES", "bad");
+    }
+  } else if (game.stats.hunger > 62 && game.stats.thirst > 62 && game.stats.warmth > 40 && game.stats.health < 100) {
+    game.stats.health = Math.min(100, game.stats.health + dt * 0.22);
+  }
+  if (game.stats.hunger < 28 && game.playSeconds - (game._hungryWarn || -40) > 38) {
+    game._hungryWarn = game.playSeconds;
+    toast("HUNGRY · Q TO EAT", "warn");
+  }
+  if (game.stats.thirst < 28 && game.playSeconds - (game._thirstWarn || -40) > 38) {
+    game._thirstWarn = game.playSeconds;
+    toast("THIRSTY · DRINK AT THE POND", "warn");
+  }
+  if (game.stats.warmth < 22 && game.playSeconds - (game._coldWarn || -40) > 38) {
+    game._coldWarn = game.playSeconds;
+    toast("FREEZING · FIND A FIRE", "bad");
+  }
+  if (game.stats.health <= 0) {
+    game.deathReason =
+      game.stats.thirst <= 0 ? "THIRST TOOK YOU" :
+      game.stats.hunger <= 0 ? "HUNGER TOOK YOU" :
+      "THE COLD TOOK YOU";
+    die();
+  }
 }
 
-function interactLevel(itemOverride = null) {
-  if (!level || state !== "explore" || shopOpen || level.transitioning) return;
-  const item = itemOverride || level.near || findNearInteractable();
-  if (!item || item.used || item.looted) return;
+// ---------------------------------------------------------------------------
+// Interactions
+// ---------------------------------------------------------------------------
 
-  if (item.kind === "body") {
-    item.looted = true;
-    const loot = item.loot || {};
-    let message = [];
-    if (loot.mgr) { mgr += loot.mgr; message.push(`+${loot.mgr} MGR`); }
-    if (loot.ammo) {
-      player.reserve.pistol += loot.ammo;
-      if (player.weapon === "pistol") {
-        player.ammo = Math.min(WEAPONS.pistol.cap, player.ammo + loot.ammo);
-        player.mags.pistol = player.ammo;
-      }
-      message.push(`+${loot.ammo} pistol rounds`);
-    }
-    if (loot.medkit) { player.medkits += loot.medkit; message.push("+1 medkit"); }
-    if (loot.log) { logsFound++; message.push("log recovered"); }
-    audio.click();
-    ui.subtitle(`Looted: ${message.join(" · ")}`, 2400);
+function interact() {
+  if (!isPlaying() || game.paused || game.menu || ui.isDialogueOpen() || game.scare.active) return;
+  const near = world.nearestInteractable(player.pos, 4.2);
+  if (!near) return;
+  const item = near.item;
+  if (item.kind === "node") {
+    const drop = world.gatherNode(item.node);
+    if (!drop) return;
+    addItem(drop.item, drop.amount);
+    audio.pickup();
+    const names = { wood: "WOOD", stone: "STONE", fiber: "FIBER", berries: "BERRIES", scrap: "SCRAP" };
+    toast(`+${drop.amount} ${names[drop.item] || drop.item.toUpperCase()}`);
+    if (drop.item === "scrap") game.scrapFound += drop.amount;
+    refreshBunkerCard();
     return;
   }
-
-  if (item.kind === "note") {
-    item.used = true;
-    if (item.group) item.group.visible = false;
-    logsFound++;
-    mgr += 3;
-    audio.click();
-    ui.subtitle(`${item.text}  (+3 MGR)`, 6000);
+  if (item.kind === "part") {
+    const part = item.part;
+    if (!part || part.taken) return;
+    part.taken = true;
+    part.mesh.visible = false;
+    part.glow.visible = false;
+    item.active = false;
+    game.inventory.parts += 1;
+    ui.pulseResource("parts", 1);
+    audio.pickup();
     return;
   }
-
-  if (item.kind === "pickup") {
-    item.used = true;
-    if (item.group) item.group.visible = false;
-    if (item.item === "medkit") { player.medkits++; ui.subtitle("Medkit taken.", 1600); }
-    else { mgr += 6; ui.subtitle("+6 MGR", 1600); }
-    audio.click();
+  if (item.kind === "cache") {
+    if (item.cache.taken) return;
+    item.cache.taken = true;
+    item.cache.mesh.visible = false;
+    item.active = false;
+    const found = [];
+    const items = item.cache.items;
+    if (items.medkit) { game.inventory.medkit += items.medkit; found.push(`+${items.medkit} MEDKIT`); }
+    if (items.bandage) { game.inventory.bandage += items.bandage; found.push(`+${items.bandage} BANDAGE`); }
+    if (items.scrap) { game.inventory.scrap += items.scrap; game.scrapFound += items.scrap; found.push(`+${items.scrap} SCRAP`); }
+    if (items.parts) { game.inventory.parts += items.parts; found.push(`+${items.parts} MACHINE PART`); }
+    if (items.berries) { game.inventory.berries += items.berries; found.push(`+${items.berries} BERRIES`); }
+    if (items.cookedMeat) { game.inventory.cookedMeat += items.cookedMeat; found.push(`+${items.cookedMeat} RATION`); }
+    if (items.battery) { game.stats.battery = Math.min(100, game.stats.battery + 45); found.push("+1 BATTERY"); }
+    if (items.scrap) ui.pulseResource("scrap", items.scrap);
+    if (items.berries) ui.pulseResource("berries", items.berries);
+    if (items.cookedMeat) ui.pulseResource("cookedMeat", items.cookedMeat);
+    if (items.parts) ui.pulseResource("parts", items.parts);
+    audio.pickup();
+    if (!world.isInsideBunker(player.pos.x, player.pos.z)) triggerScare("crawler");
     return;
   }
-
-  if (item.kind === "fuse") {
-    item.used = true;
-    if (item.group) item.group.visible = false;
-    level.fuses++;
-    audio.click();
-    ui.subtitle(`Fuse taken. ${level.fuses}/3.`, 1800);
-    if (level.fuses === 3) {
-      setTimeout(() => {
-        if (state === "explore" && levelId === "warren") startCeilingCrawler();
-      }, 1600);
-    }
+  if (item.kind === "water") {
+    game.stats.thirst = Math.min(100, game.stats.thirst + 38);
+    audio.drink();
+    toast("DRANK FROM THE POND", "good");
     return;
   }
-
-  if (item.kind === "valve") {
-    item.used = true;
-    if (item.wheel) item.wheel.rotation.z += Math.PI * 0.6;
-    level.valves++;
-    audio.metal();
-    ui.subtitle(`Valve turned. ${level.valves}/3.`, 1800);
-    if (level.valves === 3) {
-      setTimeout(() => {
-        if (state === "explore" && (levelId === "flooded" || levelId === "lair")) startCeilingCrawler();
-      }, 1600);
-    }
+  if (item.kind === "campfire") {
+    useCampfire(item.fire);
     return;
   }
-
-  if (item.kind === "console") {
-    item.used = true;
-    level.fanOn = true;
-    audio.metal();
-    addShake(0.05, 0.5);
-    ui.subtitle("The fan wakes up. The hatch is open.", 2400);
+  if (item.kind === "caveEntrance") {
+    enterCave(item.entranceId);
     return;
   }
-
-  if (item.kind === "shop") {
+  if (item.kind === "caveExit") {
+    exitCave(item.exitId);
+    return;
+  }
+  if (item.kind === "tokar") {
+    talkTokar();
+    return;
+  }
+  if (item.kind === "vera") {
     openShop();
     return;
   }
-
-  if (item.kind === "radio") {
-    item.used = true;
-    level.radioUsed = true;
-    player.health = 100;
-    audio.beacon();
-    ui.speak("MARA", "I can still hear you. Keep moving. Sanctuary is real.", 4200);
-    setTimeout(() => { if (state === "explore") ui.speak("MARA", "Don't stop for the voices.", 3200); }, 4400);
-    return;
-  }
-
-  if (item.kind === "door" || item.kind === "exit") {
-    const ok =
-      !item.requirement ||
-      (item.requirement === "fuses" && level.fuses >= item.required) ||
-      (item.requirement === "valves" && level.valves >= item.required) ||
-      (item.requirement === "console" && level.fanOn) ||
-      (item.requirement === "radio" && level.radioUsed);
-    if (ok && item.next) {
-      goNext(item.next);
-    } else if (item.requirement === "fuses") {
-      ui.subtitle(`The door needs three fuses. ${level.fuses}/3.`, 1800);
-    } else if (item.requirement === "valves") {
-      ui.subtitle(`The hatch needs three valves. ${level.valves}/3.`, 1800);
-    } else if (item.requirement === "console") {
-      ui.subtitle("The hatch is sealed. Start the fan first.", 2000);
+  if (item.kind === "bunkerHatch") {
+    if (!game.nightActive) {
+      openBunkerPanel();
+      return;
+    }
+    if (game.doorCycle > 0) return;
+    if (world.bunkerDoorClosed()) {
+      world.setBunkerDoorClosed(false);
+      game.doorCycle = 6;
+      audio.creak();
+      game.shake = Math.max(game.shake, 0.15);
+    } else {
+      world.setBunkerDoorClosed(true);
+      game.doorCycle = 0;
+      audio.creak();
     }
     return;
   }
-
-  if (item.kind === "nest") {
-    startNestEnding();
+  if (item.kind === "bunkerDoor") {
+    const closed = world.bunkerDoorClosed();
+    world.setBunkerDoorClosed(!closed);
+    game.doorCycle = 0;
+    audio.creak();
+    game.shake = Math.max(game.shake, 0.18);
+    refreshBunkerCard();
+    return;
+  }
+  if (item.kind === "workbench" || item.kind === "airvent" || item.kind === "supplies" || item.kind === "generator") {
+    openBunkerPanel();
+    return;
+  }
+  if (item.kind === "medic") {
+    if (game.stats.health >= 100) {
+      toast("THE MEDIC WAVES YOU OFF", "warn");
+      return;
+    }
+    if (game.inventory.scrap < 5) {
+      toast("THE MEDIC NEEDS 5 SCRAP", "warn");
+      audio.error();
+      return;
+    }
+    game.inventory.scrap -= 5;
+    game.stats.health = Math.min(100, game.stats.health + 42);
+    audio.craft();
+    toast("TREATED · +42 HEALTH", "good");
   }
 }
 
-function goNext(next) {
-  if (!next || !level || level.transitioning) return;
-  level.transitioning = true;
-  player.frozen = true;
-  ui.prompt(null);
-  ui.crosshair(false);
-  ui.fadeOut(900).then(() => startLevel(next));
+function useCampfire(fire) {
+  if (!fire || !fire.lit) {
+    if ((game.inventory.wood || 0) >= 2) {
+      takeItem("wood", 2);
+      fire.lit = true;
+      fire.fuel = 210;
+      fire.light.visible = true;
+      fire.flames.forEach((f) => { f.visible = true; });
+      fire.glow.visible = true;
+      audio.ignite();
+      toast("FIRE LIT", "good");
+    } else {
+      toast("THE FIRE IS OUT. IT NEEDS WOOD", "warn");
+      audio.error();
+    }
+    return;
+  }
+  if (game.stats.lamp < 100 && game.inventory.wood > 0) {
+    takeItem("wood", 1);
+    game.stats.lamp = 100;
+    game.lampOn = true;
+    audio.ignite();
+    ui.updateVitals(game.stats, game.inventory, game.equipped, game.unlocked);
+    return;
+  }
+  if (game.inventory.rawMeat > 0) {
+    const n = game.inventory.rawMeat;
+    game.inventory.rawMeat = 0;
+    game.inventory.cookedMeat += n;
+    audio.eat();
+    toast(`COOKED ${n} MEAT`, "good");
+    return;
+  }
+  if (game.inventory.wood > 0) {
+    takeItem("wood", 1);
+    fire.fuel = Math.min(600, fire.fuel + 75);
+    audio.crackle(1);
+    toast("FED THE FIRE · +75s", "good");
+    return;
+  }
+  toast("THE FIRE IS HUNGRY · GATHER WOOD", "warn");
 }
 
-function startLevel(id, retry = false) {
-  if (!LEVEL_BUILDERS[id]) return;
-  resetCommon();
-  state = "explore";
-  levelId = id;
-  prologue = null;
-  kryl = null;
-  vent = null;
-
-  const data = LEVEL_BUILDERS[id]();
-  loadWorld(data);
-  scene.background.setHex(data.background ?? 0x030505);
-  if (data.fog) setFog(data.fog.color, data.fog.density);
-  if (data.ambient) {
-    ambient.color.setHex(data.ambient.color);
-    ambient.intensity = data.ambient.intensity;
+function eat() {
+  if (!isPlaying() || game.paused || game.scare.active) return;
+  if (game.inventory.cookedMeat > 0) {
+    takeItem("cookedMeat", 1);
+    game.stats.hunger = Math.min(100, game.stats.hunger + 44);
+    game.stats.health = Math.min(100, game.stats.health + 8);
+    audio.eat();
+    toast("ATE COOKED MEAT", "good");
+    return;
   }
-
-  player.pos.copy(data.spawn);
-  player.pos.y = 0;
-  player.yaw = data.spawnYaw ?? 0;
-  player.pitch = 0;
-  player.height = 1.65;
-  player.crouched = false;
-  player.forcedCrawl = id === "last_crawl";
-  player.frozen = false;
-  player.health = id === "safe_room" || id === "zarya" ? 100 : retry ? 100 : Math.max(35, player.health);
-  player.medkits = Math.max(1, player.medkits);
-  player.hasGun = true;
-  player.weapon = player.weapon || "pistol";
-  player.ammo = player.mags[player.weapon] ?? 8;
-  player.mags[player.weapon] = player.ammo;
-  player.flashlightOn = id !== "nest";
-  flashlight.intensity = player.flashlightOn ? 32.0 : 0;
-  headlamp.intensity = id === "dead_rail" ? 1.6 : id === "nest" ? 0.9 : 1.2;
-  weapon.visible = id !== "nest";
-  setWeaponModel(player.weapon);
-  camera.position.set(player.pos.x, player.height, player.pos.z);
-  applyLook();
-  ui.crosshair(id !== "nest");
-  ui.prompt(null);
-  audio.setAmbient(id === "dead_rail" ? 0.07 : 0.055);
-  if (id === "zarya") audio.startCityMusic("zarya");
-  else if (["warren", "flooded", "fan", "safe_room", "lair", "last_crawl"].includes(id)) audio.startVentAmbience();
-
-  for (const s of data.refs?.sightings || []) {
-    s.userData.revealTime = performance.now() + 2600;
+  if (game.inventory.berries > 0) {
+    takeItem("berries", 1);
+    game.stats.hunger = Math.min(100, game.stats.hunger + 12);
+    game.stats.thirst = Math.min(100, game.stats.thirst + 4);
+    audio.eat();
+    toast("ATE BERRIES", "good");
+    return;
   }
-
-  level = {
-    id,
-    data,
-    triggers: data.triggers.map((t) => ({ ...t, fired: false })),
-    fuses: 0,
-    valves: 0,
-    fanOn: false,
-    radioUsed: false,
-    npcs: data.npcs || [],
-    near: null,
-    door: data.refs?.exit || data.refs?.gate || null,
-    doorItem: data.interactables.find((i) => i.kind === "door" || i.kind === "exit") || null,
-    transitioning: false,
-    autoCooldown: 0.7,
-    ambientTimer: 24 + Math.random() * 26,
-    spawnGrace: performance.now() + 1600,
-  };
-
-  for (const item of data.interactables) {
-    if (!item.group) continue;
-    const color =
-      item.kind === "fuse" ? 0xffd27a
-      : item.kind === "valve" ? 0x8fe0c0
-      : item.kind === "body" ? 0xd06a3a
-      : item.kind === "radio" ? 0x9bc17a
-      : item.kind === "note" ? 0xd8c9a3
-      : 0xb6d68f;
-    const y = item.kind === "body" ? 0.45 : 0.34;
-    const scale = item.kind === "body" ? 0.55 : 0.34;
-    addGlow(item.group, color, 0, y, 0, scale, 0.2);
+  if (game.inventory.rawMeat > 0) {
+    toast("RAW MEAT · COOK IT AT A FIRE", "warn");
+    return;
   }
-  updateDoorIndicators();
+  audio.error();
+  toast("NOTHING TO EAT", "warn");
+}
 
-  const info = LEVEL_INFO[id] || { chapter: "INTAKE", title: id.toUpperCase(), sub: "" };
-  ui.chapter(info.chapter, info.title, info.sub, 2600);
-  const objectives = {
-    zarya: "Vera buys and sells. Descend when you are ready.",
-    warren: "Find three fuses. Open the far door.",
-    flooded: "Turn three valves. Open the hatch.",
-    fan: "Start the fan. The hatch is sealed until you do.",
-    safe_room: "Use the radio. Take a breath.",
-    lair: "Turn three valves. Reach the last door.",
-    last_crawl: "Crawl. Do not stop for the voices.",
-  };
-  if (objectives[id]) {
-    setTimeout(() => {
-      if (state === "explore" && levelId === id) ui.subtitle(objectives[id], 4200);
-    }, 2900);
+function heal() {
+  if (!isPlaying() || game.paused || game.scare.active) return;
+  if (game.stats.health >= 100) {
+    toast("YOU ARE WHOLE", "warn");
+    return;
   }
-  if (id === "dead_rail") {
-    setTimeout(() => {
-      if (state === "explore") ui.subtitle("WASD move · LMB fire · F flashlight · E interact · H medkit", 5200);
-    }, 2400);
+  if (game.stats.health <= 42 && game.inventory.medkit > 0) {
+    takeItem("medkit", 1);
+    game.stats.health = Math.min(100, game.stats.health + 55);
+    audio.craft();
+    toast("USED A MEDKIT · +55", "good");
+    return;
   }
-  ui.clearFade();
-  setTimeout(updateLookHint, 300);
+  if (game.inventory.bandage > 0) {
+    takeItem("bandage", 1);
+    game.stats.health = Math.min(100, game.stats.health + 20);
+    audio.craft();
+    toast("BANDAGED · +20", "good");
+    return;
+  }
+  if (game.inventory.medkit > 0) {
+    takeItem("medkit", 1);
+    game.stats.health = Math.min(100, game.stats.health + 55);
+    audio.craft();
+    toast("USED A MEDKIT · +55", "good");
+    return;
+  }
+  audio.error();
+  toast("NO SUPPLIES TO HEAL WITH", "bad");
+}
+
+// ---------------------------------------------------------------------------
+// Tokar, Vera, crafting and trading
+// ---------------------------------------------------------------------------
+
+function talkTokar() {
+  if (game.menu || ui.isDialogueOpen()) return;
+  if (!game.flags.metTokar) {
+    game.flags.metTokar = true;
+    game.discovered.add("camp");
+    game.inventory.bandage += 1;
+    audio.pickup();
+    game.shake = Math.max(game.shake, 0.08);
+    return;
+  }
+  audio.ui();
+}
+
+function startDialogue(lines, done) {
+  if (game.menu || ui.isDialogueOpen()) return;
+  lockMenu("dialogue");
+  ui.startDialogue(lines, done);
+}
+
+function advanceDialogue() {
+  if (!ui.isDialogueOpen()) return;
+  ui.advanceDialogue();
+}
+
+function finishDialogue() {
+  ui.endDialogue();
+  if (game.menu === "dialogue") {
+    unlockMenu();
+    setPaused(false);
+    requestLock();
+    attemptResume();
+  }
+}
+
+function openCraft() {
+  if (!isPlaying() || game.menu || ui.isDialogueOpen() || game.scare.active) return;
+  lockMenu("craft");
+  ui.openCraft(uiState());
+  audio.ui();
+}
+
+function openInventory() {
+  if (!isPlaying() || game.menu || ui.isDialogueOpen() || game.scare.active) return;
+  lockMenu("bag");
+  ui.openInventory(uiState());
+  audio.ui();
 }
 
 function openShop() {
-  if (shopOpen || state !== "explore") return;
-  shopOpen = true;
-  player.frozen = true;
-  ui.prompt(null);
-  ui.lookHint(false);
-  if (document.pointerLockElement === canvas) document.exitPointerLock();
-  ui.shop(true);
-  refreshShop();
-  audio.click();
-}
-
-function closeShop() {
-  shopOpen = false;
-  player.frozen = false;
-  ui.shop(false);
-  updateLookHint();
-  lockPointer();
-}
-
-function refreshShop() {
-  const items = [
-    { id: "shotgun", name: "Sawed-off shotgun", desc: "Two shells. Very loud. Very close.", price: 28, owned: player.owned.shotgun },
-    { id: "rifle", name: "Bolt-action rifle", desc: "Slow, precise, expensive.", price: 45, owned: player.owned.rifle },
-    { id: "pistol_ammo", name: "Pistol rounds ×12", desc: "For the PM.", price: 4 },
-    { id: "shotgun_ammo", name: "Shotgun shells ×8", desc: "For the sawed-off.", price: 5 },
-    { id: "rifle_ammo", name: "Rifle rounds ×10", desc: "For the bolt-action.", price: 6 },
-    { id: "medkit", name: "Medkit", desc: "Patches you up. Mostly.", price: 8 },
-  ];
-  for (const item of items) item.mgr = mgr;
-  ui.shopMgr(mgr);
-  ui.shopItems(items, (item) => buyShopItem(item));
-}
-
-function buyShopItem(item) {
-  if (!shopOpen || item.owned || item.price > mgr) return;
-  mgr -= item.price;
-  if (item.id === "shotgun") {
-    player.owned.shotgun = true;
-    player.mags.shotgun = 2;
-    player.reserve.shotgun += 8;
-    ui.subtitle("Bought the sawed-off. Press 2 to equip.", 2600);
-  } else if (item.id === "rifle") {
-    player.owned.rifle = true;
-    player.mags.rifle = 5;
-    player.reserve.rifle += 10;
-    ui.subtitle("Bought the bolt-action. Press 3 to equip.", 2600);
-  } else if (item.id === "pistol_ammo") {
-    player.reserve.pistol += 12;
-    ui.subtitle("+12 pistol rounds.", 1800);
-  } else if (item.id === "shotgun_ammo") {
-    player.reserve.shotgun += 8;
-    ui.subtitle("+8 shotgun shells.", 1800);
-  } else if (item.id === "rifle_ammo") {
-    player.reserve.rifle += 10;
-    ui.subtitle("+10 rifle rounds.", 1800);
-  } else if (item.id === "medkit") {
-    player.medkits++;
-    ui.subtitle("+1 medkit.", 1800);
+  if (!isPlaying() || game.menu || ui.isDialogueOpen() || game.scare.active) return;
+  if (!game.flags.metVera) {
+    game.flags.metVera = true;
+    game.discovered.add("camp");
+    ui.subtitle("VERA", "Scrap for supplies. Everything has a price, even in a bunker.", 4200);
+    audio.ui();
   }
-  audio.click();
-  refreshShop();
+  lockMenu("shop");
+  const line = document.getElementById("shop-line");
+  if (line) line.textContent = game.inventory.scrap < 6 ? '"You look like the sea took your pockets."' : '"Everything has a price. Even the dry things."';
+  ui.openShop(uiState());
 }
 
-function startVision(id, trigger) {
-  const data = VISIONS[id];
-  if (!data || state !== "explore") return;
-  const visionScene = buildVisionScene(id);
-  if (!visionScene) return;
+function openBunkerPanel() {
+  if (!isPlaying() || game.menu || ui.isDialogueOpen() || game.scare.active) return;
+  lockMenu("bunker");
+  ui.openBunker(uiState());
+  audio.ui();
+}
 
-  const returnGroup = worldGroup;
-  const returnPos = player.pos.clone();
-  const returnYaw = player.yaw;
-  const returnPitch = player.pitch;
-  scene.remove(returnGroup);
+function openMap() {
+  if (!isPlaying() || game.menu || ui.isDialogueOpen() || game.scare.active) return;
+  if (game.underground) {
+    audio.error();
+    toast("THE MAP ENDS AT THE SURFACE", "warn");
+    return;
+  }
+  lockMenu("map");
+  ui.openMap(player, game.discovered, null);
+  audio.ui();
+}
 
-  worldGroup = visionScene.group;
-  scene.add(visionScene.group);
-  scene.background.setHex(visionScene.background);
-  setFog(visionScene.fog.color, visionScene.fog.density);
-  ambient.color.setHex(visionScene.ambient.color);
-  ambient.intensity = Math.max(visionScene.ambient.intensity * 2.4, 1.8);
-  flashlight.intensity = 0;
-  headlamp.intensity = 14;
-  headlamp.distance = 26;
-  headlamp.decay = 1.0;
-  weapon.visible = false;
+function closePanel(kind) {
+  if (!game.menu) return;
+  if (game.menu === "craft") ui.closeCraft();
+  else if (game.menu === "shop") ui.closeShop();
+  else if (game.menu === "bunker") ui.closeBunker();
+  else if (game.menu === "bag") ui.closeInventory();
+  else if (game.menu === "map") ui.closeMap();
+  else return;
+  unlockMenu();
+  setPaused(false);
+  requestLock();
+  attemptResume();
+  audio.ui();
+}
 
-  const c0 = visionScene.cameraAt(0);
-  camera.position.copy(c0.pos);
-  camera.lookAt(c0.look);
-  state = "vision";
-  player.frozen = true;
-  ui.lookHint(false);
-  ui.hideChapter();
-  ui.crosshair(false);
-  ui.prompt(null);
-  ui.subtitle(visionScene.caption, 5200);
-  ui.visionSkip(true);
-  ui.flash(220, "#c9d3c4");
-  audio.whisper();
-  audio.flash();
-  addShake(0.02, 0.4);
-  vision = {
-    id,
-    data,
-    sceneData: visionScene,
-    t: 0,
-    trigger,
-    duration: visionScene.duration,
-    returnGroup,
-    returnPos,
-    returnYaw,
-    returnPitch,
+function uiState() {
+  return {
+    inventory: game.inventory,
+    unlocked: game.unlocked,
+    stats: game.stats,
+    equipped: game.equipped,
+    bunker: game.bunker,
+    nightNumber: game.nightNumber,
+    nightsSurvived: game.nightsSurvived,
   };
 }
 
-function restoreLevelEnvironment() {
-  if (!level?.data) return;
-  const d = level.data;
-  scene.background.setHex(d.background ?? 0x030505);
-  if (d.fog) setFog(d.fog.color, d.fog.density);
-  if (d.ambient) {
-    ambient.color.setHex(d.ambient.color);
-    ambient.intensity = d.ambient.intensity;
+function craftItem(id) {
+  const recipe = RECIPES.find((r) => r.id === id);
+  if (!recipe) return;
+  if (recipe.unique && game.unlocked[recipe.unique]) {
+    audio.error();
+    return;
   }
-}
-
-function finishVision() {
-  if (!vision) return;
-  scene.remove(vision.sceneData.group);
-  disposeGroup(vision.sceneData.group);
-  worldGroup = vision.returnGroup;
-  scene.add(worldGroup);
-  restoreLevelEnvironment();
-  player.pos.copy(vision.returnPos);
-  player.yaw = vision.returnYaw;
-  player.pitch = vision.returnPitch;
-  player.frozen = false;
-  camera.position.set(player.pos.x, player.height, player.pos.z);
-  applyLook();
-  flashlight.intensity = player.flashlightOn ? 32 : 0;
-  headlamp.intensity = 1.2;
-  headlamp.distance = 7;
-  headlamp.decay = 1.5;
-  weapon.visible = player.hasGun && levelId !== "nest";
-  state = "explore";
-  ui.crosshair(true);
-  ui.visionSkip(false);
-  ui.flash(180, "#9fae9c");
-  audio.whisper();
-  ui.subtitle("You are back in the dark.", 1800);
-  updateLookHint();
-  vision = null;
-}
-
-function updateVision(dt) {
-  if (!vision) return;
-  vision.t += dt;
-  const t = Math.min(1, vision.t / vision.duration);
-  const cam = vision.sceneData.cameraAt(t);
-  camera.position.copy(cam.pos);
-  camera.lookAt(cam.look);
-
-  const refs = vision.sceneData.refs || {};
-  if (refs.light) refs.light.intensity = 1.6 + Math.sin(vision.t * 17) * 0.7;
-  if (refs.light2) refs.light2.intensity = 1.0 + Math.sin(vision.t * 9 + 1) * 0.3;
-  if (refs.lamp) refs.lamp.intensity = 7 + Math.sin(vision.t * 24) * 1.5;
-  if (refs.crawler) {
-    refs.crawler.visible = vision.t > 0.15;
-    const k = Math.min(1, Math.max(0, (vision.t - 0.15) / 3.2));
-    refs.crawler.scale.setScalar(0.4 + k * 1.25);
-    refs.crawler.position.z = -1.4 + k * 2.2;
-    refs.crawler.rotation.z = Math.sin(vision.t * 11) * 0.04;
+  const can = Object.entries(recipe.cost).every(([k, v]) => (game.inventory[k] || 0) >= v);
+  if (!can) {
+    audio.error();
+    toast("NOT ENOUGH MATERIALS", "warn");
+    return;
   }
-  if (refs.warning) refs.warning.intensity = vision.t > 1 ? 1.5 + Math.sin(vision.t * 18) * 0.8 : 0;
-  if (refs.tenant) {
-    refs.tenant.position.z += dt * 0.09;
-    animateTenant(refs.tenant, vision.t, 1.35);
-  }
-
-  if (vision.t >= vision.duration) finishVision();
-}
-
-function startNestEnding() {
-  if (state === "ending") return;
-  state = "ending";
-  player.frozen = true;
-  ui.crosshair(false);
-  ui.lookHint(false);
-  ui.prompt(null);
-  ui.hideChapter();
-  ui.subtitle("They are all looking at you.", 2600);
-  weapon.visible = false;
-  flashlight.intensity = 0;
-  audio.whisper();
-  addShake(0.025, 1.0);
-  ending = {
-    t: 0,
-    startPos: camera.position.clone(),
-    captions: [0],
-    flashDone: false,
-    faded: false,
-  };
-}
-
-function updateEnding(dt) {
-  if (!ending) return;
-  ending.t += dt;
-  const z = ending.startPos.z - Math.min(2.9, ending.t * 0.22);
-  camera.position.set(Math.sin(ending.t * 0.4) * 0.12, 1.55, z);
-  camera.lookAt(0, 1.2, -4.2);
-  for (const t of world?.refs?.tenants || []) animateTenant(t, ending.t, 1.1);
-
-  if (ending.t > 4 && ending.captions.length === 1) {
-    ending.captions.push(1);
-    ui.subtitle("Sanctuary. The best and safest city known to man.", 3400);
-  }
-  if (ending.t > 8 && ending.captions.length === 2) {
-    ending.captions.push(2);
-    ui.subtitle("It is in pieces. It is full of monsters.", 3400);
-  }
-  if (ending.t > 11.5 && ending.captions.length === 3) {
-    ending.captions.push(3);
-    ui.subtitle("They want you to see it before they take you.", 2600);
-  }
-  if (ending.t > 10.5 && !ending.flashDone) {
-    ending.flashDone = true;
-    ui.flash(500, "#e8d0a8");
-    audio.flash();
-    audio.scream();
-    addShake(0.12, 1.2);
-  }
-  if (ending.t > 14.0 && !ending.faded) {
-    ending.faded = true;
-    ui.fadeOut(1400).then(() => {
-      state = "end";
-      ui.end(true);
-      ui.setFade(1, 0);
-      audio.setAmbient(0.0);
-    });
-  }
-}
-
-function retryLevel() {
-  ui.death(false);
-  if (levelId) startLevel(levelId, true);
-  else if (vent) startVent(true);
-  else startKryl();
-}
-
-function triggerCrawlerJumpscare(crawler, onSuccess = null) {
-  if (!crawler) return;
-  const prevState = state;
-  state = "jumpscare";
-  const forward = new THREE.Vector3();
-  camera.getWorldDirection(forward);
-  forward.y = 0;
-  forward.normalize();
-  crawler.visible = true;
-  crawler.position.set(
-    camera.position.x + forward.x * 1.18,
-    0.52,
-    camera.position.z + forward.z * 1.18
-  );
-  crawler.scale.set(1.5, 1.5, 1.5);
-  crawler.lookAt(camera.position.x, 0.8, camera.position.z);
-  ui.jumpscare(true);
-  ui.jumpscareProgress(1);
-  ui.hideChapter();
-  ui.prompt(null);
-  ui.crosshair(false);
-  audio.scream();
-  addShake(0.07, 0.6);
-  jumpscare = { t: 0, duration: 1.8, resolved: false, crawler, prevState, onSuccess };
-}
-
-function beginJumpscare() {
-  if (!world?.refs?.crawler) return;
-  triggerCrawlerJumpscare(world.refs.crawler, () => {
-    if (vent) vent.crawlerKilled = true;
-  });
-}
-
-function updateJumpscare(dt) {
-  if (!jumpscare || jumpscare.resolved) return;
-  jumpscare.t += dt;
-  const p = 1 - jumpscare.t / jumpscare.duration;
-  ui.jumpscareProgress(p);
-  const c = jumpscare.crawler;
-  if (c) {
-    c.scale.setScalar(1.5 + jumpscare.t * 0.1);
-    c.rotation.z = Math.sin(jumpscare.t * 30) * 0.06;
-  }
-  addShake(0.04, 0.1);
-  if (jumpscare.t >= jumpscare.duration) resolveJumpscare(false);
-}
-
-function resolveJumpscare(success) {
-  if (!jumpscare || jumpscare.resolved) return;
-  jumpscare.resolved = true;
-  const j = jumpscare;
-  ui.jumpscare(false);
-  if (success) {
-    state = j.prevState || "vent";
-    player.frozen = false;
-    ui.crosshair(true);
-    if (j.onSuccess) j.onSuccess();
-    if (j.crawler) {
-      j.crawler.rotation.z = Math.PI / 2;
-      j.crawler.position.y = 0.14;
-      j.crawler.scale.setScalar(1.3);
+  if (id === "campfire") {
+    const built = world.campfires.filter((f) => !f.permanent).length;
+    if (built >= 3) {
+      audio.error();
+      toast("YOU CAN KEEP THREE FIRES BURNING", "warn");
+      return;
     }
-    audio.crawlerDeath();
-    ui.subtitle("It stops moving. The vent is quiet again.", 2600);
-    addShake(0.02, 0.3);
-  } else {
-    state = "dead";
-    player.frozen = true;
-    ui.crosshair(false);
-    ui.death(true);
-    audio.heartbeat(0.1);
+  }
+  let firePos = null;
+  if (id === "campfire") {
+    const dir = getForward2D();
+    const options = [
+      [player.pos.x + dir.x * 2.3, player.pos.z + dir.z * 2.3],
+      [player.pos.x + 2.3, player.pos.z],
+      [player.pos.x - 2.3, player.pos.z],
+      [player.pos.x, player.pos.z + 2.3],
+      [player.pos.x, player.pos.z - 2.3],
+    ];
+    for (const [x, z] of options) {
+      const h = world.heightAt(x, z);
+      if (h > 0.45 && world.slopeAt(x, z) < 0.9) {
+        firePos = { x, z };
+        break;
+      }
+    }
+    if (!firePos) {
+      audio.error();
+      toast("NO DRY GROUND TO BUILD ON", "warn");
+      return;
+    }
+  }
+  for (const [k, v] of Object.entries(recipe.cost)) takeItem(k, v);
+  audio.craft();
+  if (id === "hatchet") {
+    game.unlocked.hatchet = true;
+    equip("hatchet");
+    toast("CRAFTED STONE HATCHET", "good");
+  } else if (id === "spear") {
+    game.unlocked.spear = true;
+    equip("spear");
+    toast("CRAFTED STONE SPEAR", "good");
+  } else if (id === "bandage") {
+    game.inventory.bandage += 1;
+    toast("CRAFTED BANDAGE", "good");
+  } else if (id === "campfire") {
+    const fire = world.addCampfire(firePos.x, firePos.z, { fuel: 240, scale: 1, safeRadius: 6.5 });
+    audio.ignite();
+    toast("CAMPFIRE BUILT · KEEP IT FED", "good");
+    fire.light.visible = true;
+  }
+  ui.updateVitals(game.stats, game.inventory, game.equipped, game.unlocked);
+  if (game.menu === "craft") ui.openCraft(uiState());
+}
+
+function buyItem(id) {
+  const item = SHOP_ITEMS.find((s) => s.id === id);
+  if (!item) return;
+  if (item.unique && game.unlocked[item.unique]) {
+    audio.error();
+    return;
+  }
+  if (game.inventory.scrap < item.price) {
+    audio.error();
+    toast("NOT ENOUGH SCRAP", "warn");
+    return;
+  }
+  game.inventory.scrap -= item.price;
+  audio.pickup();
+  if (id === "medkit") { game.inventory.medkit += 1; toast("BOUGHT A MEDKIT", "good"); }
+  else if (id === "bandage") { game.inventory.bandage += 1; toast("BOUGHT A BANDAGE", "good"); }
+  else if (id === "ration") { game.inventory.cookedMeat += 1; toast("BOUGHT A COOKED RATION", "good"); }
+  else if (id === "battery") { game.stats.battery = Math.min(100, game.stats.battery + 62); toast("BATTERY CHARGED · +62", "good"); }
+  else if (id === "parts") { game.inventory.parts += 1; toast("BOUGHT A MACHINE PART", "good"); }
+  else if (id === "coat") { game.unlocked.coat = true; toast("OILSKIN COAT · WARMTH LASTS LONGER", "good"); }
+  ui.updateVitals(game.stats, game.inventory, game.equipped, game.unlocked);
+  if (game.menu === "shop") ui.openShop(uiState());
+}
+
+function bunkerAction(id) {
+  const action = BUNKER_ACTIONS.find((a) => a.id === id);
+  if (!action) return;
+  const b = game.bunker;
+  if (action.levelKey && (b[action.levelKey] || 0) >= (action.maxLevel || 0)) {
+    audio.error();
+    return;
+  }
+  if (id === "doorRepair" && b.door >= b.doorMax) {
+    toast("THE BLAST DOOR IS ALREADY SOUND", "warn");
+    return;
+  }
+  if (id === "ventRepair" && b.air >= b.airMax) {
+    toast("THE AIR IS CLEAN ENOUGH", "warn");
+    return;
+  }
+  if (id === "refuel" && b.power >= 100) {
+    toast("THE GENERATOR IS FULL", "warn");
+    return;
+  }
+  if (id === "stock" && b.supplies >= 100) {
+    toast("THE LARDER IS FULL", "warn");
+    return;
+  }
+  const canAfford = Object.entries(action.cost).every(([k, v]) => (game.inventory[k] || 0) >= v);
+  if (!canAfford) {
+    audio.error();
+    toast("NOT ENOUGH MATERIALS", "warn");
+    if (game.menu === "bunker") ui.openBunker(uiState());
+    return;
+  }
+  for (const [k, v] of Object.entries(action.cost)) takeItem(k, v);
+  game.repairs += 1;
+  if (id === "doorRepair") {
+    b.door = Math.min(b.doorMax, b.door + 35);
+    toast("BLAST DOOR PATCHED · +35", "good");
+  } else if (id === "doorUpgrade") {
+    b.doorLevel += 1;
+    b.doorMax += 25;
+    b.door = Math.min(b.doorMax, b.door + 25);
+    toast("DOOR REINFORCED · MAX +25", "good");
+  } else if (id === "ventRepair") {
+    b.air = Math.min(b.airMax, b.air + 30);
+    toast("AIR VENT CLEARED · +30", "good");
+  } else if (id === "ventUpgrade") {
+    b.filterLevel += 1;
+    b.airMax += 25;
+    b.air = Math.min(b.airMax, b.air + 25);
+    toast("FILTER UPGRADED · MAX +25", "good");
+  } else if (id === "refuel") {
+    b.power = Math.min(100, b.power + 60);
+    toast("GENERATOR REFUELLED · +60", "good");
+  } else if (id === "stock") {
+    b.supplies = Math.min(100, b.supplies + 20);
+    toast("COMMUNITY LARDER STOCKED · +20", "good");
+  }
+  audio.craft();
+  ui.updateVitals(game.stats, game.inventory, game.equipped, game.unlocked);
+  if (game.menu === "bunker") ui.openBunker(uiState());
+  refreshBunkerCard();
+}
+
+function equip(kind) {
+  if (kind === "hatchet" && !game.unlocked.hatchet) {
+    toast("CRAFT A HATCHET FIRST", "warn");
+    audio.error();
+    return;
+  }
+  if (kind === "spear" && !game.unlocked.spear) {
+    toast("CRAFT A SPEAR FIRST", "warn");
+    audio.error();
+    return;
+  }
+  game.equipped = kind;
+  updateViewModel();
+  audio.ui();
+  ui.updateVitals(game.stats, game.inventory, game.equipped, game.unlocked);
+}
+
+// ---------------------------------------------------------------------------
+// Combat
+// ---------------------------------------------------------------------------
+
+function getForward2D() {
+  forward2.set(-Math.sin(player.yaw), -Math.cos(player.yaw));
+  return forward2;
+}
+
+function nearestCrawlerInFront(range, minDot = 0.25) {
+  const dir = getForward2D();
+  let best = null;
+  for (const c of game.crawlers) {
+    if (c.dead) continue;
+    const dx = c.x - player.pos.x;
+    const dz = c.z - player.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d > range || d < 0.01) continue;
+    const dot = (dx * dir.x + dz * dir.y) / d;
+    if (dot < minDot) continue;
+    if (!best || d < best.d) best = { crawler: c, d, dot };
+  }
+  return best;
+}
+
+function attack() {
+  if (!isPlaying() || game.paused || game.menu || ui.isDialogueOpen() || game.scare.active) return;
+  if (game.attackCooldown > 0) return;
+  const kind = game.equipped;
+  const range = kind === "spear" ? 3.5 : kind === "hatchet" ? 2.65 : 1.95;
+  const damage = kind === "spear" ? 28 : kind === "hatchet" ? 18 : 7;
+  game.attackCooldown = kind === "spear" ? 0.72 : kind === "hatchet" ? 0.56 : 0.48;
+  game.viewSwing = 0.34;
+  audio.swing(kind);
+  if (game.titan) {
+    const d = Math.hypot(game.titan.x - player.pos.x, game.titan.z - player.pos.z);
+    if (d < 4.5) {
+      toast("IT DOESN'T BLEED", "bad");
+      audio.hit();
+      audio.titanSnarl(d, panTo(game.titan.x, game.titan.z));
+      game.titan.jaw = 1;
+      game.titan.roarHold = 0.6;
+      game.titan.attackCd = Math.min(game.titan.attackCd, 0.45);
+      game.shake = Math.max(game.shake, 0.45);
+      ui.hitmarker();
+      return;
+    }
+  }
+  const dir = getForward2D();
+  const hit = nearestCrawlerInFront(range, 0.28);
+  if (hit) {
+    hitCrawler(hit.crawler, damage, dir);
+    return;
+  }
+  const animal = world.findAnimalInFront(player.pos, dir, kind === "spear" ? 3.2 : 2.8);
+  if (animal) {
+    const drop = world.killAnimal(animal.animal);
+    if (drop) {
+      addItem(drop.item, drop.amount);
+      toast(`+${drop.amount} RAW MEAT`, "good");
+      audio.hit();
+      ui.hitmarker();
+      spawnBurst(animal.animal.x, world.heightAt(animal.animal.x, animal.animal.z) + 0.3, animal.animal.z, 0x8a6a45, 7);
+      refreshObjective();
+    }
+    return;
+  }
+  const treeHit = world.findTreeInFront(camera.position, dir, 3.5);
+  if (treeHit) {
+    if (kind !== "hatchet") {
+      toast("YOU NEED A STONE HATCHET TO CUT WOOD", "warn");
+      audio.error();
+      return;
+    }
+    const tree = treeHit.tree;
+    const result = world.chopTree(tree, 1);
+    audio.chop();
+    spawnBurst(tree.x, tree.y + 1.2, tree.z, 0x3e5238, 8);
+    game.shake = Math.max(game.shake, 0.08);
+    if (result.felled) {
+      addItem("wood", result.wood);
+      toast(`+${result.wood} WOOD · TREE FELLED`, "good");
+      showHint("COLLECT STICKS AND STONES TOO · TAB TO CRAFT", 6);
+    }
+    refreshObjective();
   }
 }
 
-function crawlerShot() {
-  if (state !== "jumpscare" || !jumpscare || jumpscare.resolved) return;
-  if (player.fireCooldown > 0) return;
-  if (player.ammo > 0) {
-    player.ammo--;
-    player.mags[player.weapon] = player.ammo;
-    player.fireCooldown = 0.3;
-    audio.gunshot();
-    muzzle.intensity = 7;
-    weaponKick = 0.18;
-    ui.flash(90, "#ffd9a6");
-    addShake(0.04, 0.22);
-  } else {
-    audio.click();
+function hitCrawler(crawler, damage, dir) {
+  crawler.hp -= damage;
+  crawler.hurt = 0.2;
+  crawler.knockX = dir.x * 1.8;
+  crawler.knockZ = dir.y * 1.8;
+  audio.hit();
+  audio.crawlerHurt(distanceTo(crawler.x, crawler.z));
+  ui.hitmarker();
+  spawnBurst(crawler.x, world.heightAt(crawler.x, crawler.z) + 0.7, crawler.z, 0xa9a38b, 7);
+  if (crawler.hp <= 0) {
+    killCrawler(crawler);
   }
-  resolveJumpscare(true);
 }
 
-function findEnemyRef(obj) {
-  let cur = obj;
-  while (cur) {
-    if (cur.userData?.enemyRef) return cur.userData.enemyRef;
-    cur = cur.parent;
+function killCrawler(crawler) {
+  if (crawler.dead) return;
+  crawler.dead = true;
+  crawler.deathT = 0;
+  game.kills += 1;
+  audio.crawlerDeath(distanceTo(crawler.x, crawler.z));
+  if (crawler.brood) {
+    ui.subtitle(null, "The Broodmother folds into the dark.", 3600);
+    toast("THE BROODMOTHER FALLS", "good");
+    game.inventory.scrap += 6;
+  } else if (Math.random() < 0.55) {
+    game.inventory.scrap += 1;
+    game.scrapFound += 1;
+    toast("+1 SCRAP", "good");
+  }
+  spawnBurst(crawler.x, world.heightAt(crawler.x, crawler.z) + 0.4, crawler.z, 0x7b1f18, 10);
+}
+
+function damagePlayer(amount, sourceX, sourceZ, reason = "THE CRAWLERS TOOK YOU", kind = "") {
+  if (!isPlaying() || game.invuln > 0 || game.state !== "playing") return;
+  game.stats.health = Math.max(0, game.stats.health - amount);
+  game.damageTaken += amount;
+  game.invuln = kind === "titan" ? 1.45 : 0.95;
+  game.shake = kind === "titan" ? 1.2 : 0.55;
+  audio.hurt();
+  ui.hurt();
+  if (kind === "titan") {
+    game.titanDread = Math.max(game.titanDread, 1);
+    ui.hurtHeavy();
+    ui.dreadPulse();
+  }
+  if (sourceX != null) {
+    const dx = player.pos.x - sourceX;
+    const dz = player.pos.z - sourceZ;
+    const d = Math.hypot(dx, dz) || 1;
+    const knock = kind === "titan" ? 2.2 : 0.7;
+    player.pos.x += (dx / d) * knock;
+    player.pos.z += (dz / d) * knock;
+    world.resolveCollisions(player.pos, 0.44);
+  }
+  if (game.stats.health <= 0) {
+    game.deathReason = game.deathReason || reason;
+    die();
+  }
+}
+
+function spawnBurst(x, y, z, color, count = 6) {
+  const group = new THREE.Group();
+  const geo = new THREE.TetrahedronGeometry(0.055);
+  const mat = new THREE.MeshBasicMaterial({ color });
+  for (let i = 0; i < count; i++) {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y, z);
+    group.add(mesh);
+    mesh.userData.vel = new THREE.Vector3((Math.random() - 0.5) * 2.4, Math.random() * 2.2 + 0.4, (Math.random() - 0.5) * 2.4);
+  }
+  group.userData.life = 0.75;
+  group.userData.meshes = group.children;
+  group.userData.mat = mat;
+  group.userData.geo = geo;
+  scene.add(group);
+  game.effects.push(group);
+  if (game.effects.length > 24) {
+    const old = game.effects.shift();
+    scene.remove(old);
+    old.userData.geo?.dispose();
+    old.userData.mat?.dispose();
+  }
+}
+
+function updateEffects(dt) {
+  for (let i = game.effects.length - 1; i >= 0; i--) {
+    const g = game.effects[i];
+    g.userData.life -= dt;
+    for (const m of g.userData.meshes) {
+      m.userData.vel.y -= 9 * dt;
+      m.position.addScaledVector(m.userData.vel, dt);
+      m.rotation.x += dt * 4;
+      m.rotation.y += dt * 3;
+    }
+    if (g.userData.life <= 0) {
+      scene.remove(g);
+      g.userData.mat.dispose();
+      g.userData.geo?.dispose();
+      game.effects.splice(i, 1);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Crawlers, Tenants, and the night siege
+// ---------------------------------------------------------------------------
+
+function findSpawnAround(cx, cz, minR, maxR, avoidFire = true) {
+  for (let i = 0; i < 40; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = minR + Math.random() * (maxR - minR);
+    const x = cx + Math.cos(a) * r;
+    const z = cz + Math.sin(a) * r;
+    const h = world.heightAt(x, z);
+    if (h < 0.55 || h > 40) continue;
+    if (world.slopeAt(x, z) > 1.35) continue;
+    if (avoidFire && nearestLitFire(x, z)?.d < 10) continue;
+    return { x, z };
   }
   return null;
 }
 
-function isVisible(obj) {
-  let cur = obj;
-  while (cur) {
-    if (!cur.visible) return false;
-    cur = cur.parent;
+function spawnCrawlerAt(x, z, opts = {}) {
+  if (x == null || z == null) return null;
+  // Brood variants are lesser Broodmothers; everything else is a Crawler.
+  const mesh = opts.brood ? makeBroodmother({ scale: 0.62 }) : makeCrawler();
+  if (!opts.brood) mesh.scale.setScalar(1.0);
+  mesh.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  const y = opts.cave ? world.caveMaze.floorY : world.heightAt(x, z);
+  mesh.position.set(x, y, z);
+  scene.add(mesh);
+  const c = {
+    mesh,
+    x,
+    z,
+    y,
+    hp: opts.brood ? 165 : 60,
+    maxHp: opts.brood ? 165 : 60,
+    speed: opts.brood ? 2.05 : 2.85,
+    damage: opts.brood ? 24 : 12,
+    attackCd: 0.8 + Math.random() * 0.8,
+    lungeCd: 2 + Math.random() * 3,
+    lungeT: 0,
+    hurt: 0,
+    dead: false,
+    deathT: 0,
+    ambush: !!opts.ambush,
+    brood: !!opts.brood,
+    cave: !!opts.cave,
+    bunker: !!opts.bunker,
+    bunkerTarget: opts.brood ? "door" : opts.bunkerTarget || (Math.random() < 0.56 ? "door" : Math.random() < 0.55 ? "vent" : "generator"),
+    bunkerAttackCd: 2 + Math.random() * 2.5,
+    skitterCd: 1.5 + Math.random() * 3,
+    scareDone: false,
+    faceOffset: opts.brood ? -Math.PI / 2 : 0,
+    phase: Math.random() * 6.28,
+    knockX: 0,
+    knockZ: 0,
+    circleDir: Math.random() < 0.5 ? -1 : 1,
+  };
+  game.crawlers.push(c);
+  if (opts.cave) {
+    c.dropT = 0.55;
+    c.dropFromY = y + 3.1;
+    c.mesh.position.y = c.dropFromY;
+    c.mesh.rotation.x = -0.9;
   }
-  return true;
-}
-
-function killEnemy(enemy) {
-  if (!enemy || enemy.dead) return;
-  enemy.dead = true;
-  enemy.deathT = 0;
-  enemy.group.visible = true;
-  const reward = enemy.type === "scavenger" ? 7 : enemy.type === "crawler" ? 10 : 3;
-  mgr += reward;
-  player.reserve.pistol += enemy.type === "scavenger" ? 4 : 2;
-  audio.ratDeath();
-  addShake(0.012, 0.16);
-  setTimeout(() => {
-    if (enemy.group) enemy.group.visible = false;
-  }, 900);
-}
-
-function hurtPlayer(amount) {
-  if (state === "dead" || state === "end" || state === "ending") return;
-  if (level?.spawnGrace && performance.now() < level.spawnGrace) return;
-  player.health = Math.max(0, player.health - amount);
-  ui.hurt();
-  audio.heartbeat(0.12);
-  addShake(0.035, 0.25);
-  if (player.health <= 0) {
-    state = "dead";
-    player.frozen = true;
-    ui.crosshair(false);
-    ui.death(true);
-    audio.heartbeat(0.12);
+  if (opts.brood) {
+    const d = distanceTo(x, z);
+    audio.titanSnarl(d, panTo(x, z));
+    game.shake = Math.max(game.shake, 0.45);
   }
+  return c;
 }
 
-function fire() {
-  if (state !== "vent" && state !== "explore") return;
-  if (dialogueOpen || shopOpen) return;
-  if (player.fireCooldown > 0) return;
-  if (player.ammo <= 0) {
-    audio.click();
-    ui.subtitle("Empty. R to reload.", 1400);
+function crawlMove(c, tx, tz, speed, dt) {
+  const dx = tx - c.x;
+  const dz = tz - c.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 0.15) return;
+  let nx = c.x + (dx / d) * speed * dt;
+  let nz = c.z + (dz / d) * speed * dt;
+  const inCavePool = c.cave && world.caveMaze.pools.some((p) => nx > p.x0 && nx < p.x1 && nz > p.z0 && nz < p.z1);
+  const floor = c.cave ? world.caveMaze.floorY : world.heightAt(nx, nz);
+  if (inCavePool) {
+    // Cave Crawlers will not walk across the deep pool.
+    nx = c.x;
+    nz = c.z;
+  } else if (!c.cave && floor < 0.45) {
+    // Slide along the shore rather than wading into the sea.
+    nx = c.x - (dz / d) * speed * dt;
+    nz = c.z + (dx / d) * speed * dt;
+  }
+  const p = tempVec.set(nx, c.cave ? world.caveMaze.floorY : 0, nz);
+  world.resolveCollisions(p, 0.5);
+  // A sealed bunker is not a shortcut. Crawlers work the outside of the shell.
+  if (!c.cave && world.isInsideBunker(p.x, p.z)) {
+    c.y = world.heightAt(c.x, c.z);
     return;
   }
+  c.x = p.x;
+  c.z = p.z;
+  c.y = c.cave ? world.caveMaze.floorY : world.heightAt(c.x, c.z);
+}
 
-  const spec = WEAPONS[player.weapon];
-  player.ammo--;
-  player.mags[player.weapon] = player.ammo;
-  player.fireCooldown = spec.cooldown;
-  audio.gunshot();
-  muzzle.intensity = 7;
-  weaponKick = 0.16;
-  addShake(0.018, 0.14);
-
-  const groups = [];
-  if (level?.data?.enemies) {
-    for (const e of level.data.enemies) if (!e.dead) groups.push(e.group);
+function crawlerAttackBunker(c) {
+  const b = game.bunker;
+  const vent = c.bunkerTarget === "vent";
+  const generator = c.bunkerTarget === "generator";
+  const heavy = c.brood ? 3.2 : 0.55;
+  if (vent) {
+    b.air = Math.max(0, b.air - (c.brood ? 2.4 : 0.8));
+    b.power = Math.max(0, b.power - (c.brood ? 1.0 : 0.22));
+    if (world.joltBunkerDoor) world.joltBunkerDoor(c.brood ? 0.7 : 0.22);
+    if (world.rattleVent) world.rattleVent(c.brood ? 1.4 : 0.55);
+    if (typeof audio.ventScrape === "function") audio.ventScrape(distanceTo(world.bunker.x, world.bunker.z - 11.3));
+    spawnBurst(world.bunker.x + (Math.random() - 0.5) * 1.2, world.bunker.y + 1.6, world.bunker.z - 10.8, 0x596057, 3);
+  } else if (generator) {
+    b.power = Math.max(0, b.power - (c.brood ? 2.0 : 0.5));
+    b.air = Math.max(0, b.air - (c.brood ? 0.8 : 0.15));
+    if (world.joltBunkerDoor) world.joltBunkerDoor(c.brood ? 0.5 : 0.16);
+    if (typeof audio.ventScrape === "function") audio.ventScrape(distanceTo(world.bunker.x + 14.4, world.bunker.z + 6.2));
+    spawnBurst(world.bunker.x + 13.6, world.bunker.y + 1.7, world.bunker.z + 6.2, 0x6a6350, 4);
+  } else {
+    b.door = Math.max(0, b.door - heavy);
+    b.air = Math.max(0, b.air - (c.brood ? 1.2 : 0.2));
+    if (world.joltBunkerDoor) world.joltBunkerDoor(c.brood ? 1.1 : 0.35);
+    if (typeof audio.doorScrape === "function") {
+      audio.doorScrape(distanceTo(world.bunker.doorOutside.x, world.bunker.doorOutside.z), panTo(world.bunker.doorOutside.x, world.bunker.doorOutside.z));
+    }
+    if (c.brood && typeof audio.doorHit === "function") {
+      audio.doorHit(distanceTo(world.bunker.doorOutside.x, world.bunker.doorOutside.z), b.door <= 30);
+    }
+    spawnBurst(world.bunker.doorOutside.x + (Math.random() - 0.5) * 1.4, world.bunker.y + 1.1 + Math.random() * 2.2, world.bunker.doorOutside.z - 0.2, 0x8a8474, c.brood ? 7 : 3);
   }
-  const dir = new THREE.Vector3();
-  camera.getWorldDirection(dir);
-  const origin = camera.position.clone();
-  const spread = spec.spread * (player.aiming ? 0.32 : 1);
-  let hitSomething = false;
-  for (let i = 0; i < spec.pellets; i++) {
-    const shot = dir.clone();
-    shot.x += (Math.random() - 0.5) * spread * 2;
-    shot.y += (Math.random() - 0.5) * spread * 2;
-    shot.z += (Math.random() - 0.5) * spread * 2;
-    shot.normalize();
-    raycaster.camera = camera;
-    raycaster.set(origin, shot);
-    raycaster.far = 45;
-    const hits = raycaster.intersectObjects(groups, true);
-    const enemyHit = hits.find((h) => findEnemyRef(h.object));
-    const blockerHit = worldGroup
-      ? raycaster.intersectObject(worldGroup, true).find((h) => h.object.isMesh && isVisible(h.object) && !findEnemyRef(h.object))
-      : null;
-    if (enemyHit && (!blockerHit || enemyHit.distance < blockerHit.distance)) {
-      const ref = findEnemyRef(enemyHit.object);
-      if (ref) {
-        ref.health -= spec.damage;
-        hitSomething = true;
-        const kx = ref.group.position.x - player.pos.x;
-        const kz = ref.group.position.z - player.pos.z;
-        const kd = Math.hypot(kx, kz);
-        if (kd > 0.01) {
-          const kb = spec.pellets > 1 ? 0.28 : 0.16;
-          const nx = ref.group.position.x + (kx / kd) * kb;
-          const nz = ref.group.position.z + (kz / kd) * kb;
-          if (!blockAt(nx, nz, 0.2)) {
-            ref.group.position.x = nx;
-            ref.group.position.z = nz;
+  game.bunkerFlicker = Math.max(game.bunkerFlicker, c.brood ? 0.8 : 0.3);
+  game.shake = Math.max(game.shake, c.brood ? 0.5 : 0.18);
+  refreshBunkerCard();
+  if (b.door <= 0) bunkerBreach();
+}
+
+function updateCrawlers(dt) {
+  const playerFire = game.underground ? null : nearestLitFire(player.pos.x, player.pos.z);
+  const playerInside = world.isInsideBunker(player.pos.x, player.pos.z);
+  const sheltered = playerInside || (playerFire && playerFire.d < playerFire.fire.safeRadius);
+  for (const c of game.crawlers) {
+    if (c.dead) continue;
+    // Surface and Deep monsters never share a floor.
+    if (c.cave && !game.underground) continue;
+    if (!c.cave && game.underground) continue;
+    if (!isNightNow() && !c.ambush) {
+      c.fadeAway = (c.fadeAway || 0) + dt;
+      c.mesh.scale.setScalar(Math.max(0.01, 1 - c.fadeAway * 0.7));
+      if (c.fadeAway > 1.5) {
+        c.dead = true;
+        c.deathT = 0;
+        c.mesh.visible = false;
+      }
+      continue;
+    }
+    // Cave Crawlers drop from the ceiling before the chase starts.
+    if (c.dropT > 0) {
+      c.dropT = Math.max(0, c.dropT - dt);
+      const k = 1 - c.dropT / 0.55;
+      c.mesh.position.set(c.x, lerp(c.dropFromY, c.y, k), c.z);
+      c.mesh.rotation.x = -0.9 + k * 0.8;
+      if (c.dropT <= 0) {
+        c.mesh.position.y = c.y;
+        c.mesh.rotation.x = -0.08;
+        audio.crawlerHiss(8, panTo(c.x, c.z));
+      }
+      continue;
+    }
+    c.attackCd -= dt;
+    c.lungeCd -= dt;
+    c.hurt -= dt;
+    const dist = Math.hypot(player.pos.x - c.x, player.pos.z - c.z);
+    let targetX = player.pos.x;
+    let targetZ = player.pos.z;
+    if ((playerInside || c.bunker) && !c.cave) {
+      const bunker = world.bunker;
+      const attackRange = c.brood ? 5.8 : 6.5;
+      const targets = [
+        { id: "door", x: bunker.doorOutside.x, z: bunker.doorOutside.z + 4.2, range: attackRange },
+        { id: "vent", x: bunker.x, z: bunker.z - 11.3, range: 4.8 },
+        { id: "generator", x: bunker.x + 14.4, z: bunker.z + 6.2, range: 5.2 },
+      ];
+      let targetId = c.bunkerTarget;
+      let chosen = targets.find((t) => t.id === targetId) || targets[0];
+      let dTarget = Math.hypot(chosen.x - c.x, chosen.z - c.z);
+      // If the assigned side is unreachable, take the nearest reachable weak point.
+      if (dTarget > chosen.range) {
+        for (const t of targets) {
+          const d = Math.hypot(t.x - c.x, t.z - c.z);
+          if (d <= t.range && d < dTarget) {
+            chosen = t;
+            dTarget = d;
+            targetId = t.id;
           }
         }
-        if (ref.health <= 0) killEnemy(ref);
+      }
+      c.bunkerTarget = targetId;
+      if (dTarget > chosen.range) {
+        targetX = chosen.x;
+        targetZ = chosen.z;
+      } else {
+        targetX = c.x;
+        targetZ = c.z;
+        c.bunkerAttackCd -= dt;
+        if (c.bunkerAttackCd <= 0) {
+          c.bunkerAttackCd = (c.brood ? 3.0 : 3.8) + Math.random() * 2.5;
+          crawlerAttackBunker(c);
+          if (game.state !== "playing") return;
+        }
+      }
+    } else if (playerFire && playerFire.d < playerFire.fire.safeRadius) {
+      const fire = playerFire.fire;
+      const dx = c.x - fire.x;
+      const dz = c.z - fire.z;
+      const dd = Math.hypot(dx, dz) || 1;
+      const ring = fire.safeRadius + 3;
+      targetX = fire.x + (dx / dd) * ring;
+      targetZ = fire.z + (dz / dd) * ring;
+      const tx = -dz / dd;
+      const tz = dx / dd;
+      targetX += tx * c.circleDir * 1.5;
+      targetZ += tz * c.circleDir * 1.5;
+    } else if (c.lungeT > 0) {
+      c.lungeT -= dt;
+      targetX = player.pos.x;
+      targetZ = player.pos.z;
+    } else if (dist < 8 && c.lungeCd <= 0 && dist > 2.5) {
+      c.lungeT = 0.42;
+      c.lungeCd = 4.5 + Math.random() * 3;
+      if (typeof audio.crawlerHiss === "function") audio.crawlerHiss(dist, panTo(c.x, c.z));
+    }
+    const speed = c.lungeT > 0 ? c.speed * 2.2 : c.speed;
+    crawlMove(c, targetX, targetZ, speed, dt);
+    if (c.knockX || c.knockZ) {
+      c.x += c.knockX * dt * 4;
+      c.z += c.knockZ * dt * 4;
+      c.knockX *= 0.82;
+      c.knockZ *= 0.82;
+      if (Math.abs(c.knockX) < 0.05) c.knockX = 0;
+      if (Math.abs(c.knockZ) < 0.05) c.knockZ = 0;
+    }
+    const near = Math.hypot(player.pos.x - c.x, player.pos.z - c.z);
+    c.skitterCd -= dt;
+    if (c.skitterCd <= 0 && near < 26 && !c.cave) {
+      c.skitterCd = 2.4 + Math.random() * 3.2;
+      if (typeof audio.crawlerSkitter === "function") audio.crawlerSkitter(near, panTo(c.x, c.z));
+    }
+    const face = Math.atan2(player.pos.x - c.x, player.pos.z - c.z);
+    c.mesh.rotation.y = face + (c.faceOffset || 0);
+    c.mesh.rotation.z = Math.sin(game.playSeconds * 5 + c.phase) * 0.03;
+    const bob = Math.sin(game.playSeconds * (c.brood ? 4 : 8) + c.phase) * (c.brood ? 0.06 : 0.045);
+    c.mesh.position.set(c.x, c.y + bob, c.z);
+    if (c.hurt > 0) {
+      c.mesh.position.x += Math.sin(game.playSeconds * 60) * 0.025;
+    }
+    if (c.lungeT > 0) {
+      c.mesh.rotation.x = -0.15 - Math.sin((0.42 - c.lungeT) / 0.42 * Math.PI) * 0.18;
+    } else {
+      c.mesh.rotation.x = -0.08;
+    }
+    if (near < (c.brood ? 3.0 : 2.15) && c.attackCd <= 0 && !sheltered) {
+      c.attackCd = c.brood ? 1.9 : 1.35;
+      damagePlayer(c.damage, c.x, c.z);
+      if (game.state !== "playing") return;
+      if (!c.scareDone && triggerScare(c.brood ? "brood" : "crawler")) c.scareDone = true;
+    }
+    if (near > 70 && !c.bunker) {
+      c.fadeAway = (c.fadeAway || 0) + dt;
+      if (c.fadeAway > 3) {
+        c.dead = true;
+        c.deathT = 0;
+        c.mesh.visible = false;
       }
     }
   }
-  if (hitSomething) ui.hitmark();
-
-  if (!gunshotWarned) {
-    gunshotWarned = true;
-    ui.subtitle("A gunshot in the vent is a dinner bell.", 2200);
-  }
-}
-
-function reload() {
-  if (state !== "vent" && state !== "explore") return;
-  const spec = WEAPONS[player.weapon];
-  const need = spec.cap - player.ammo;
-  const take = Math.min(need, player.reserve[player.weapon]);
-  if (take <= 0) {
-    audio.click();
-    ui.subtitle("No spare rounds for this weapon.", 1400);
-    return;
-  }
-  player.reserve[player.weapon] -= take;
-  player.ammo += take;
-  player.mags[player.weapon] = player.ammo;
-  audio.click();
-  ui.subtitle(`Reloaded. ${player.ammo} in the ${spec.name}.`, 1600);
-}
-
-function checkAmmo() {
-  if (state !== "vent" && state !== "explore") return;
-  const spec = WEAPONS[player.weapon];
-  audio.click();
-  ui.subtitle(`${player.ammo}/${spec.cap} in the ${spec.name}. ${player.reserve[player.weapon]} spare.`, 2200);
-}
-
-function switchWeapon(id) {
-  if (!player.owned[id] || player.weapon === id) return;
-  if (state !== "vent" && state !== "explore" && state !== "kryl") return;
-  player.mags[player.weapon] = player.ammo;
-  player.weapon = id;
-  player.ammo = player.mags[id];
-  setWeaponModel(id);
-  audio.click();
-  ui.subtitle(WEAPONS[id].name, 1200);
-}
-
-function useMedkit() {
-  if (player.medkits <= 0) {
-    ui.subtitle("No medkits.", 1200);
-    return;
-  }
-  if (player.health >= 100) {
-    ui.subtitle("You are not hurt enough.", 1200);
-    return;
-  }
-  player.medkits--;
-  player.health = Math.min(100, player.health + 45);
-  audio.click();
-  ui.subtitle(`Medkit used. ${player.medkits} left.`, 1600);
-}
-
-function melee() {
-  if (state === "jumpscare") {
-    resolveJumpscare(true);
-    return;
-  }
-  if (state !== "vent" && state !== "explore") return;
-  let hit = null;
-  for (const enemy of level?.data?.enemies || []) {
-    if (enemy.dead) continue;
-    if (distXZ(player.pos, enemy.group.position) > 2.0) continue;
-    if (lookDot(new THREE.Vector3(enemy.group.position.x, 1.0, enemy.group.position.z)) < 0.5) continue;
-    hit = enemy;
-    break;
-  }
-  if (hit) {
-    hit.health -= 38;
-    ui.hitmark();
-    audio.noise({ duration: 0.12, gain: 0.09, type: "bandpass", freq: 900, q: 0.7 });
-    addShake(0.02, 0.18);
-    if (hit.health <= 0) killEnemy(hit);
-    else ui.subtitle("You drive the blade in. It keeps moving.", 1500);
-  } else {
-    audio.noise({ duration: 0.12, gain: 0.07, type: "highpass", freq: 1400 });
-    ui.subtitle("You slash at the dark.", 1200);
-  }
-}
-
-function toggleFlashlight() {
-  if (state !== "vent" && state !== "kryl" && state !== "explore") return;
-  player.flashlightOn = !player.flashlightOn;
-  flashlight.intensity = player.flashlightOn ? 32.0 : 0;
-  audio.click();
-  ui.subtitle(player.flashlightOn ? "Flashlight on." : "Flashlight off.", 1200);
-}
-
-function beginSearch() {
-  if (!vent || state !== "vent" || vent.looted || vent.search) return;
-  vent.search = { t: 0, duration: 1.15 };
-  player.frozen = true;
-  audio.noise({ duration: 0.3, gain: 0.045, type: "bandpass", freq: 1200 });
-}
-
-function openEnd() {
-  if (!vent || state !== "vent" || vent.endTransition) return;
-  vent.endTransition = true;
-  player.frozen = true;
-  ui.prompt(null);
-  ui.crosshair(false);
-  ui.fadeOut(1000).then(() => startLevel("dead_rail"));
-}
-
-function startDialogue() {
-  dialogueOpen = true;
-  player.frozen = true;
-  ui.lookHint(false);
-  kryl.page = 0;
-  kryl.pages = [
-    { speaker: "TOKAR", text: "You're late. I was starting to think the vents got you." },
-    { speaker: "TOKAR", text: "The scrubbers are dying. Kryl has maybe two days of air. The key is in Zarya." },
-    { speaker: "TOKAR", text: "Mara says there's a city beyond the deep vents. Sanctuary. The last safe place. If it's real, we need you to reach it." },
-    { speaker: "TOKAR", text: "Take this. It was your father's. Don't fire it in the vents unless you have to." },
-    { speaker: "YOU", text: "I'll go." },
-  ];
-  ui.dialogue(kryl.pages[0].speaker, kryl.pages[0].text);
-}
-
-function advanceDialogue() {
-  if (!dialogueOpen || !kryl) return;
-  kryl.page++;
-  if (kryl.page >= kryl.pages.length) {
-    dialogueOpen = false;
-    player.frozen = false;
-    ui.hideDialogue();
-    if (!kryl.talked) {
-      kryl.talked = true;
-      player.hasGun = true;
-      player.weapon = "pistol";
-      player.ammo = 8;
-      player.mags.pistol = 8;
-      setWeaponModel("pistol");
-      weapon.visible = true;
-      audio.click();
+  // Remove finished death animations.
+  for (let i = game.crawlers.length - 1; i >= 0; i--) {
+    const c = game.crawlers[i];
+    if (!c.dead) continue;
+    c.deathT += dt;
+    if (c.mesh.visible) {
+      c.mesh.scale.multiplyScalar(1 - dt * 1.8);
+      c.mesh.position.y -= dt * 0.5;
+      c.mesh.rotation.z += dt * 0.7;
+      if (c.deathT > 1.1) c.mesh.visible = false;
     }
-    updateLookHint();
-  } else {
-    ui.dialogue(kryl.pages[kryl.page].speaker, kryl.pages[kryl.page].text);
-  }
-}
-
-function interact() {
-  if (shopOpen) {
-    closeShop();
-    return;
-  }
-  if (state === "explore") {
-    interactLevel();
-    return;
-  }
-  if (state === "kryl") {
-    if (dialogueOpen) {
-      advanceDialogue();
-      return;
-    }
-    if (kryl?.nearTokar) {
-      if (!kryl.talked) startDialogue();
-      else ui.speak("TOKAR", "The vent is behind the counter. Go.", 2200);
-      return;
-    }
-    if (kryl?.nearVent) {
-      if (!kryl.talked) {
-        ui.speak("TOKAR", "Talk to me first, kid.", 1800);
-        return;
-      }
-      enterVentFromKryl();
-      return;
-    }
-    return;
-  }
-
-  if (state === "vent") {
-    if (vent?.nearBody) {
-      beginSearch();
-      return;
-    }
-    if (vent?.nearExit) {
-      if (vent.crawlerKilled) openEnd();
-      else ui.subtitle("The hatch is sealed. Something is still moving in the dark.", 2200);
+    if (c.deathT > 1.4) {
+      scene.remove(c.mesh);
+      game.crawlers.splice(i, 1);
     }
   }
 }
 
-function updateWeapon(dt) {
-  player.fireCooldown = Math.max(0, player.fireCooldown - dt);
-  weaponKick = Math.max(0, weaponKick - dt * 1.8);
-  const canAim = state === "vent" || state === "explore";
-  const aiming = player.aiming && canAim && player.hasGun;
-  const moving = !player.frozen && !player.forcedCrawl && ["KeyW", "KeyA", "KeyS", "KeyD"].some((k) => keys.has(k));
-  const sprinting = moving && (keys.has("ShiftLeft") || keys.has("ShiftRight"));
-  const sway = moving ? Math.sin(player.bobTime * 0.5) : 0;
-  const targetX = camera.aspect < 1 ? 0.2 : (aiming ? 0.07 : 0.34) + sway * (aiming ? 0.002 : 0.008);
-  const targetY = (aiming ? -0.24 : -0.38) + Math.cos(player.bobTime * 0.5) * (moving ? 0.004 : 0);
-  weapon.position.x = lerp(weapon.position.x, targetX, Math.min(1, dt * 12));
-  weapon.position.y = lerp(weapon.position.y, targetY, Math.min(1, dt * 12));
-  weapon.position.z = (aiming ? -0.7 : -0.82) + weaponKick;
-  weapon.rotation.x = 0.02 - weaponKick * 0.45;
-  weapon.rotation.z = lerp(weapon.rotation.z, sway * (aiming ? 0.004 : 0.015), Math.min(1, dt * 10));
-  const targetFov = aiming ? 68 : sprinting ? 88 : camera.aspect < 1 ? 95 : 80;
-  if (Math.abs(camera.fov - targetFov) > 0.05) {
-    camera.fov = lerp(camera.fov, targetFov, Math.min(1, dt * 10));
-    camera.updateProjectionMatrix();
-  }
-  muzzle.intensity = Math.max(0, muzzle.intensity - dt * 48);
-}
-
-function updateShake(dt) {
-  if (shake.time <= 0) {
-    shake.intensity = 0;
-    return;
-  }
-  shake.time -= dt;
-  const s = shake.intensity * Math.min(1, Math.max(0, shake.time * 3));
-  camera.position.x += (Math.random() - 0.5) * s;
-  camera.position.y += (Math.random() - 0.5) * s * 0.7;
-  camera.rotation.z += (Math.random() - 0.5) * s * 0.25;
-}
-
-function update(dt) {
-  if (state === "title") updateTitle(dt);
-  else if (state === "prologue") updatePrologue(dt);
-  else if (state === "kryl") updateKryl(dt);
-  else if (state === "vent") updateVent(dt);
-  else if (state === "explore") updateExplore(dt);
-  else if (state === "jumpscare") updateJumpscare(dt);
-  else if (state === "vision") updateVision(dt);
-  else if (state === "ending") updateEnding(dt);
-  updateWeapon(dt);
-  updateCollectBursts(dt);
-
-  const hudOn = ["kryl", "vent", "explore", "jumpscare"].includes(state);
-  if (hudOn) {
-    ui.hud(true, {
-      health: player.health,
-      medkits: player.medkits,
-      mgr,
-      logs: logsFound,
-      ammo: player.hasGun ? player.ammo : "--",
-      reserve: player.hasGun ? `/ ${player.reserve[player.weapon] ?? 0}` : "",
-    });
-  } else {
-    ui.hud(false);
-  }
-}
-
-function animate() {
-  requestAnimationFrame(animate);
-  const dt = Math.min(clock.getDelta(), 0.05);
-  update(dt);
-  updateShake(dt);
-  renderer.render(scene, camera);
-}
-
-function onResize() {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.fov = camera.aspect < 1 ? 95 : 80;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  weapon.position.x = camera.aspect < 1 ? 0.14 : 0.25;
-}
-
-window.addEventListener("resize", onResize);
-onResize();
-
-document.addEventListener("mousemove", (e) => {
-  if (document.pointerLockElement !== canvas) return;
-  if (state === "prologue" && prologue && !prologue.allowLook) return;
-  if (dialogueOpen) return;
-  const sens = 0.0022;
-  player.yaw -= e.movementX * sens;
-  player.pitch -= e.movementY * sens;
-  if (state === "prologue") {
-    player.yaw = clamp(player.yaw, -1.35, 1.35);
-    player.pitch = clamp(player.pitch, -1.15, 0.7);
-  } else {
-    player.pitch = clamp(player.pitch, -1.25, 1.25);
-  }
-  applyLook();
-});
-
-document.addEventListener("mousedown", (e) => {
-  if (e.button === 2) {
-    if (state === "vent" || state === "explore" || state === "kryl") player.aiming = true;
-    return;
-  }
-  if (e.button !== 0) return;
-  if (dialogueOpen) {
-    advanceDialogue();
-    return;
-  }
-  if (state === "jumpscare") {
-    crawlerShot();
-    return;
-  }
-  if (state === "vision") {
-    finishVision();
-    return;
-  }
-  if ((state === "vent" || state === "explore") && document.pointerLockElement === canvas && !dialogueOpen && !shopOpen) fire();
-});
-
-document.addEventListener("mouseup", (e) => {
-  if (e.button === 2) player.aiming = false;
-});
-
-document.addEventListener("keydown", (e) => {
-  if (state === "title") {
-    if (e.code === "Enter" || e.code === "Space") {
-      e.preventDefault();
-      startGame();
-    }
-    return;
-  }
-  if (e.code === "Escape") {
-    if (shopOpen) closeShop();
-    ui.prompt(null);
-    return;
-  }
-  if (state === "jumpscare") {
-    if (e.code === "KeyV") resolveJumpscare(true);
-    return;
-  }
-  if (state === "vision") {
-    if (e.code === "KeyE" || e.code === "Enter" || e.code === "Space") finishVision();
-    return;
-  }
-  if (state === "ending") return;
-  if (e.code === "KeyE" || e.code === "Enter") {
-    if (dialogueOpen) {
-      advanceDialogue();
-      return;
-    }
-    interact();
-    return;
-  }
-  if (e.code === "Digit1") { switchWeapon("pistol"); return; }
-  if (e.code === "Digit2") { switchWeapon("shotgun"); return; }
-  if (e.code === "Digit3") { switchWeapon("rifle"); return; }
-  if (e.code === "KeyH") {
-    useMedkit();
-    return;
-  }
-  if (e.code === "KeyF") {
-    toggleFlashlight();
-    return;
-  }
-  if (e.code === "KeyR") {
-    reload();
-    return;
-  }
-  if (e.code === "KeyT") {
-    checkAmmo();
-    return;
-  }
-  if (e.code === "KeyV") {
-    melee();
-    return;
-  }
-  keys.add(e.code);
-  if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
-});
-
-document.addEventListener("keyup", (e) => {
-  keys.delete(e.code);
-});
-
-document.addEventListener("contextmenu", (e) => e.preventDefault());
-
-canvas.addEventListener("click", () => {
-  audio.init();
-  if (state === "title") return;
-  if (document.pointerLockElement !== canvas) lockPointer();
-});
-
-// A click anywhere on the title starts the game, even if the button's own
-// listener was not attached for any reason. Starting on the click event keeps
-// the pointer-lock request inside a trusted user gesture.
-document.addEventListener("click", () => {
-  if (state === "title") startGame();
-}, true);
-
-function startGame() {
-  if (state !== "title") return;
-  const btn = document.getElementById("start");
-  if (btn) {
-    btn.classList.add("pressed");
-    btn.setAttribute("aria-busy", "true");
-  }
-  window.__intakeBootStatus?.("");
-  try {
-    audio.init();
-  } catch (err) {
-    // Audio is optional; the game must still start.
-  }
-  try {
-    hideTitle();
-    startPrologue();
-    lockPointer();
-    setTimeout(updateLookHint, 300);
-  } catch (err) {
-    console.error("INTAKE failed to start:", err);
-    window.__intakeBootStatus?.("START FAILED. OPEN THE BROWSER CONSOLE OR HARD-REFRESH.");
-    if (btn) {
-      btn.classList.remove("pressed");
-      btn.setAttribute("aria-busy", "false");
-    }
-    try {
-      resetCommon();
-      state = "title";
-      levelId = null;
-      prologue = null;
-      audio.stopLoops();
-      startTitleScene();
-      ui.showTitle(true);
-      ui.clearFade();
-    } catch (resetErr) {
-      console.error("INTAKE could not return to the title:", resetErr);
-      ui.showTitle(true);
-    }
-  }
-}
-window.__intakeStart = startGame;
-
-document.getElementById("start").addEventListener("click", () => {
-  startGame();
-});
-
-document.getElementById("title").addEventListener("click", (e) => {
-  if (e.target.closest("button")) return;
-  startGame();
-});
-
-document.getElementById("retry").addEventListener("click", () => {
-  audio.init();
-  ui.death(false);
-  retryLevel();
-  lockPointer();
-});
-
-document.getElementById("shop-close").addEventListener("click", () => {
-  closeShop();
-});
-
-document.getElementById("restart").addEventListener("click", () => {
-  window.location.reload();
-});
-
-// Debug handles for testing. Safe to leave in the build; they do not affect normal play.
-window.__intake = {
-  get state() { return state; },
-  get player() { return player; },
-  get ammo() { return player.ammo; },
-  get mgr() { return mgr; },
-  get vent() { return vent; },
-  get kryl() { return kryl; },
-  get prologue() { return prologue; },
-  get refs() { return world?.refs; },
-  get level() { return level; },
-  get levelId() { return levelId; },
-  get health() { return player.health; },
-  get logs() { return logsFound; },
-  get weapon() { return player.weapon; },
-  get owned() { return player.owned; },
-  get keys() { return [...keys]; },
-  get crouched() { return player.crouched; },
-  get scene() { return scene; },
-  get camera() { return camera; },
-  get ambient() { return ambient; },
-  get audio() { return audio; },
-  get flashlight() { return flashlight; },
-  get renderer() { return renderer; },
-  snapshot() {
-    return {
-      state,
-      pos: player.pos.toArray(),
-      ammo: player.ammo,
-      mgr,
-      health: player.health,
-      medkits: player.medkits,
-      weapon: player.weapon,
-      owned: { ...player.owned },
-      hasGun: player.hasGun,
-      levelId,
-      logs: logsFound,
-      shopOpen,
-      vision: vision ? { id: vision.id, t: vision.t } : null,
-      prompt: document.getElementById("prompt").textContent,
-      promptOn: document.getElementById("prompt").classList.contains("on"),
-      subtitle: document.getElementById("subtitle").textContent,
-      dialogue: document.getElementById("dialogue-text").textContent,
-      dialogueOn: document.getElementById("dialogue").classList.contains("on"),
-      deathOn: document.getElementById("death").classList.contains("on"),
-      endOn: document.getElementById("end").classList.contains("on"),
-      jumpscareOn: document.getElementById("jumpscare").classList.contains("on"),
-      chapterOn: document.getElementById("chapter").classList.contains("on"),
-      vent: vent ? { triggered: vent.triggered, warning: vent.warning, looted: vent.looted, crawlerKilled: vent.crawlerKilled } : null,
-      prologue: prologue ? { step: prologue.step, t: prologue.t } : null,
-    };
-  },
-  step(seconds = 0.1) {
-    update(seconds);
-    updateShake(seconds);
-    renderer.render(scene, camera);
-    return this.snapshot();
-  },
-  screenshot() {
-    update(0.001);
-    updateShake(0.001);
-    renderer.render(scene, camera);
-    const a = document.createElement("a");
-    a.href = canvas.toDataURL("image/png");
-    a.download = "intake-debug.png";
-    a.click();
-    return "download";
-  },
-  goto(sceneName) {
-    if (sceneName === "prologue") startPrologue();
-    else if (sceneName === "kryl") startKryl();
-    else if (sceneName === "vent") startVent();
-    else if (sceneName === "title") { resetCommon(); state = "title"; levelId = null; startTitleScene(); ui.showTitle(true); ui.setFade(1, 0); }
-    else if (LEVEL_BUILDERS[sceneName]) startLevel(sceneName);
-  },
-  addMgr(n) { mgr += n; ui.subtitle(`+${n} MGR`, 1200); return this.snapshot(); },
-  give(id) {
-    if (!player.owned[id]) {
-      player.owned[id] = true;
-      player.mags[id] = WEAPONS[id].cap;
-      player.reserve[id] += WEAPONS[id].cap * 2;
-    }
-    return this.snapshot();
-  },
-  heal() { player.health = 100; player.medkits = Math.max(player.medkits, 2); ui.subtitle("Debug heal.", 1200); return this.snapshot(); },
-  useMedkit() { useMedkit(); return this.snapshot(); },
-  triggerAmbush() {
-    if (state === "vent") {
-      vent.triggered = true;
-      vent.warning = 1.0;
-      player.frozen = true;
-      audio.scrape();
-      ui.subtitle("Something runs on metal above you.", 1800);
-    }
-  },
-  fire() { fire(); return this.snapshot(); },
-  melee() { melee(); return this.snapshot(); },
-  reload() { reload(); return this.snapshot(); },
-  checkAmmo() { checkAmmo(); return this.snapshot(); },
-  kill() { resolveJumpscare(true); },
-  die() { resolveJumpscare(false); },
-  jumpscareHit() { if (state === "jumpscare") resolveJumpscare(true); return this.snapshot(); },
-  setPos(x, z) { player.pos.set(x, 0, z); },
-  look(yaw, pitch) { player.yaw = yaw; player.pitch = pitch; applyLook(); },
-  setHealth(h) { player.health = h; return this.snapshot(); },
-  damage(n) { hurtPlayer(n); return this.snapshot(); },
-  interact() { interact(); return this.snapshot(); },
-  scare() { startCeilingCrawler(); return this.snapshot(); },
-  worldInfo() {
-    if (!world) return null;
-    return {
-      name: levelId,
-      refs: Object.fromEntries(
-        Object.entries(world.refs || {}).map(([k, v]) => [
-          k,
-          v?.isVector3
-            ? [v.x, v.z]
-            : v?.position
-              ? [v.position.x, v.position.z]
-              : Array.isArray(v)
-                ? `${v.length} items`
-                : typeof v,
-        ])
-      ),
-      interactables: (world.interactables || []).map((i) => ({
-        kind: i.kind,
-        pos: i.pos ? [i.pos.x, i.pos.z] : null,
-        prompt: i.prompt || null,
-        text: i.text || null,
-        requirement: i.requirement || null,
-      })),
-      triggers: (world.triggers || []).map((t) => ({
-        kind: t.kind,
-        pos: [t.pos.x, t.pos.z],
-        radius: t.radius,
-        fired: !!t.fired,
-        visionId: t.visionId ?? null,
-      })),
-    };
-  },
-  skipToVent() { startVent(); },
-  skipToKryl() { startKryl(); },
-};
-
-const params = new URLSearchParams(window.location.search);
-window.THREE = THREE;
-const sceneParam = params.get("scene");
-if (sceneParam === "vent" || sceneParam === "kryl" || LEVEL_BUILDERS[sceneParam]) {
-  window.addEventListener("load", () => {
-    setTimeout(() => {
-      hideTitle();
-      if (sceneParam === "vent") startVent();
-      else if (sceneParam === "kryl") startKryl();
-      else startLevel(sceneParam);
-    }, 60);
+function spawnNightCrawlers() {
+  if (game.underground || !game.nightActive) return;
+  const inside = world.isInsideBunker(player.pos.x, player.pos.z);
+  const alive = game.crawlers.filter((c) => !c.dead && !c.cave).length;
+  const maxAlive = inside ? 1 + game.nightNumber : 3;
+  if (alive >= maxAlive) return;
+  const p = inside
+    ? findSpawnAround(world.bunker.x, world.bunker.z, 23, 36)
+    : findSpawnAround(player.pos.x, player.pos.z, 30, 48);
+  if (!p) return;
+  if (!inside && Math.hypot(p.x - world.bunker.x, p.z - world.bunker.z) <= 30) return;
+  spawnCrawlerAt(p.x, p.z, {
+    ambush: false,
+    bunker: inside,
+    bunkerTarget: inside ? (Math.random() < 0.56 ? "door" : Math.random() < 0.6 ? "vent" : "generator") : null,
   });
 }
 
-startTitleScene();
-ui.showTitle(true);
-ui.clearFade();
-window.__intakeBooted = true;
-window.__intakeBootStatus?.("");
-animate();
+function spawnBunkerSiegeCrawler() {
+  if (game.underground || !game.nightActive) return;
+  if (game.crawlers.some((c) => !c.dead && c.bunker && !c.cave)) return;
+  const p = findSpawnAround(world.bunker.x, world.bunker.z, 24, 36);
+  if (!p) return;
+  spawnCrawlerAt(p.x, p.z, {
+    ambush: false,
+    bunker: true,
+    bunkerTarget: Math.random() < 0.55 ? "door" : Math.random() < 0.6 ? "vent" : "generator",
+  });
+}
+
+function spawnSiegeBrood() {
+  if (game.underground || !game.nightActive || game.nightNumber < 2) return;
+  if (game.crawlers.some((c) => !c.dead && c.brood)) return;
+  const p = findSpawnAround(world.bunker.x, world.bunker.z, 30, 42, false);
+  if (!p) return;
+  spawnCrawlerAt(p.x, p.z, { ambush: false, brood: true, bunker: true, bunkerTarget: "door" });
+  game.shake = Math.max(game.shake, 0.45);
+}
+
+function updateNightSpawning(dt) {
+  if (!game.nightActive) return;
+  const inside = world.isInsideBunker(player.pos.x, player.pos.z);
+  game.spawnTimer -= dt;
+  if (game.spawnTimer <= 0) {
+    game.spawnTimer = inside ? 18 + Math.random() * 12 : 22 + Math.random() * 18;
+    spawnNightCrawlers();
+  }
+  if (!inside) {
+    game.siege.crawlerTimer -= dt;
+    if (game.siege.crawlerTimer <= 0) {
+      game.siege.crawlerTimer = 26 + Math.random() * 16;
+      spawnBunkerSiegeCrawler();
+    }
+    game.siege.tenantTimer -= dt;
+    if (game.siege.tenantTimer <= 0) {
+      game.siege.tenantTimer = 34 + Math.random() * 20;
+      if (!game.tenants.some((t) => t.bunker && t.vanish <= 0)) spawnTenant(true);
+    }
+  }
+  if (!game.siege.variantSpawned && game.nightNumber >= 2) {
+    game.siege.variantSpawned = true;
+    spawnSiegeBrood();
+  }
+}
+
+function spawnTenant(atBunker = false) {
+  if (game.underground || !game.nightActive) return;
+  if (game.tenants.length >= 2) return;
+  const inside = atBunker || world.isInsideBunker(player.pos.x, player.pos.z);
+  let p;
+  if (inside) {
+    p = {
+      x: world.bunker.x + (Math.random() - 0.5) * 7,
+      z: world.bunker.z - 12.2,
+    };
+  } else {
+    p = findSpawnAround(player.pos.x, player.pos.z, 24, 38);
+  }
+  if (!p) return;
+  const mesh = makeTenant(2.35);
+  mesh.position.set(p.x, world.heightAt(p.x, p.z), p.z);
+  const rig = mesh.userData.tenant;
+  rig.baseY = mesh.position.y;
+  scene.add(mesh);
+  game.tenants.push({
+    mesh,
+    rig,
+    phase: Math.random() * 6.28,
+    seen: 0,
+    vanish: 0,
+    advances: 0,
+    advanceCd: 1.6 + Math.random() * 1.4,
+    moveT: 0,
+    moveFrom: { x: p.x, z: p.z },
+    moveTo: { x: p.x, z: p.z },
+    drainCd: 1.2,
+    bunker: inside,
+    x: p.x,
+    z: p.z,
+  });
+  audio.tenantWhisper(distanceTo(p.x, p.z));
+}
+
+function tenantVanish(t, safe = true) {
+  if (t.vanish > 0) return;
+  t.vanish = 0.55;
+  audio.tenantVanish();
+  if (safe) {
+    game.stats.stamina = Math.max(0, game.stats.stamina - 8);
+    game.stats.warmth = Math.max(0, game.stats.warmth - 3);
+  }
+}
+
+function updateTenants(dt) {
+  for (let i = game.tenants.length - 1; i >= 0; i--) {
+    const t = game.tenants[i];
+    const dx = player.pos.x - t.x;
+    const dz = player.pos.z - t.z;
+    const dist = Math.hypot(dx, dz);
+    if (t.vanish > 0) {
+      t.vanish -= dt;
+      t.mesh.scale.multiplyScalar(1 - dt * 2.2);
+      if (t.vanish <= 0) {
+        scene.remove(t.mesh);
+        game.tenants.splice(i, 1);
+      }
+      continue;
+    }
+    if (!isNightNow()) {
+      tenantVanish(t, true);
+      continue;
+    }
+
+    // Movement is a snap between two points. It only happens when unseen.
+    if (t.moveT > 0) {
+      t.moveT = Math.max(0, t.moveT - dt);
+      const k = 1 - t.moveT / 0.55;
+      t.x = lerp(t.moveFrom.x, t.moveTo.x, k);
+      t.z = lerp(t.moveFrom.z, t.moveTo.z, k);
+      t.rig.baseY = world.heightAt(t.x, t.z);
+    }
+
+    t.mesh.rotation.y = Math.atan2(dx, dz);
+    camera.getWorldDirection(dir3);
+    tempVec.set(t.x - camera.position.x, t.rig.baseY + 1.4 - camera.position.y, t.z - camera.position.z).normalize();
+    const dot = tempVec.dot(dir3);
+    const observed = dist < 58 && dot > 0.89;
+
+    if (observed) {
+      // Looking at it pins it in place. The head stops swaying completely.
+      t.seen += dt;
+      t.rig.head.rotation.z = lerp(t.rig.head.rotation.z, 0, 1 - Math.exp(-dt * 10));
+      if (t.rig.neck) t.rig.neck.rotation.z = lerp(t.rig.neck.rotation.z, 0, 1 - Math.exp(-dt * 10));
+      if (t.seen > 4.6) tenantVanish(t, true);
+    } else {
+      t.seen = Math.max(0, t.seen - dt * 0.6);
+      const sway = Math.sin(game.playSeconds * 0.55 + t.phase);
+      t.rig.head.rotation.z = sway * 0.03;
+      if (t.rig.neck) t.rig.neck.rotation.z = sway * 0.012;
+
+      // A bunker Tenant works on the power. It never touches the door.
+      if (t.bunker) {
+        t.drainCd -= dt;
+        if (t.drainCd <= 0) {
+          t.drainCd = 4.5 + Math.random() * 2.8;
+          game.bunker.power = Math.max(0, game.bunker.power - (1.4 + Math.random() * 1.4));
+          game.bunkerFlicker = Math.max(game.bunkerFlicker, 0.7);
+          if (typeof audio.tenantDrain === "function") audio.tenantDrain(panTo(t.x, t.z));
+          refreshBunkerCard();
+        }
+      }
+
+      if (t.moveT <= 0) {
+        t.advanceCd -= dt;
+        if (t.advanceCd <= 0) {
+          t.advanceCd = t.bunker ? 2.8 + Math.random() * 2.2 : 1.1 + Math.random() * 1.3;
+          t.advances += 1;
+          const targetX = t.bunker ? world.bunker.x : player.pos.x;
+          const targetZ = t.bunker ? world.bunker.z - 11.15 : player.pos.z;
+          const tx = targetX - t.x;
+          const tz = targetZ - t.z;
+          const d = Math.hypot(tx, tz) || 1;
+          const step = t.bunker ? 0.55 : 6.5 + Math.random() * 2.5;
+          t.moveFrom = { x: t.x, z: t.z };
+          t.moveTo = {
+            x: t.x + (tx / d) * step,
+            z: t.bunker ? Math.min(t.z + (tz / d) * step, world.bunker.z - 10.95) : t.z + (tz / d) * step,
+          };
+          t.moveT = 0.55;
+          t.mesh.position.y = t.rig.baseY;
+          audio.tenantWhisper(dist);
+          if (t.advances >= 3) {
+            t.advances = 0;
+            if (t.bunker) {
+              game.bunker.power = Math.max(0, game.bunker.power - 10);
+              refreshBunkerCard();
+              if (dist < 32) triggerScare("tenant");
+            } else {
+              game.stats.warmth = Math.max(0, game.stats.warmth - 16);
+              game.stats.stamina = Math.max(0, game.stats.stamina - 22);
+              damagePlayer(8, t.x, t.z, "A TENANT FOUND YOU", "tenant");
+              if (game.state === "playing") triggerScare("tenant");
+            }
+            tenantVanish(t, true);
+          }
+        }
+      }
+    }
+
+    t.mesh.position.set(t.x, t.rig.baseY + Math.sin(game.playSeconds * 1.2 + t.phase) * 0.006, t.z);
+  }
+}
+
+function updateNightTransitions() {
+  const night = isNightNow();
+  if (night && !game.flags.night) {
+    onNightfall();
+  } else if (!night && game.flags.night) {
+    onDawn();
+  }
+}
+
+function onNightfall() {
+  game.flags.night = true;
+  game.nightActive = true;
+  game.nightNumber = game.nightsSurvived + 1;
+  world.setStorm(true);
+  const inBunker = world.isInsideBunker(player.pos.x, player.pos.z);
+  // The door is the player's choice now. Nightfall only warns.
+  game.doorCycle = 0;
+  if (!world.bunkerDoorClosed()) {
+    audio.error();
+    game.bunkerFlicker = Math.max(game.bunkerFlicker, 0.8);
+  }
+  game.shake = Math.max(game.shake, 0.35);
+  game.spawnTimer = 10;
+  game.tenantTimer = 12;
+  game.siege = { crawlerTimer: 9, tenantTimer: 14, variantSpawned: false };
+  ui.chapter(
+    `NIGHT ${game.nightNumber}`,
+    game.underground ? "THE BUNKER IS WAITING" : "SHE HAS YOUR SCENT",
+    game.underground ? "CLIMB OUT · THE DOOR IS TAKING HITS" : inBunker ? "THE BLAST DOOR SEALS" : "RUN FOR THE BUNKER",
+    4600
+  );
+  toast("SOMETHING HUGE IS COMING", "bad");
+  game.titanDread = Math.max(game.titanDread, 0.32);
+  ui.dreadPulse();
+  if (inBunker) toast("THE BLAST DOOR SEALS", "warn");
+  if (game.underground) showHint("GET BACK TO THE SURFACE · THE DOOR IS TAKING HITS", 16);
+  else if (!inBunker) showHint("GET INSIDE THE BUNKER · DO NOT LOOK BACK", 14);
+  audio.setEnvironment({ storm: 1, night: 1, finale: false, dread: 0.32 });
+  spawnTitan();
+  spawnNightCrawlers();
+}
+
+function spawnTitan() {
+  if (game.titan) return;
+  const inside = world.isInsideBunker(player.pos.x, player.pos.z);
+  const siege = inside || game.underground;
+  const baseX = siege ? world.bunker.x : player.pos.x;
+  const baseZ = siege ? world.bunker.z : player.pos.z;
+  const spot = findSpawnAround(baseX, baseZ, 52, 74, false) || { x: baseX + 58, z: baseZ + 35 };
+  const mesh = makeBroodmother({ scale: 1 });
+  const y = world.heightAt(spot.x, spot.z);
+  mesh.position.set(spot.x, y, spot.z);
+  mesh.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  const heading = Math.atan2((siege ? world.bunker.x : player.pos.x) - spot.x, (siege ? world.bunker.z : player.pos.z) - spot.z) - Math.PI / 2;
+  mesh.rotation.y = heading;
+  scene.add(mesh);
+  game.titan = {
+    mesh,
+    rig: mesh.userData.brood,
+    x: spot.x,
+    z: spot.z,
+    y,
+    heading,
+    state: siege ? "siege" : "arrive",
+    stateT: 0,
+    attackCd: 2.2,
+    slamT: 0,
+    slamDur: 0.7,
+    roarCd: 4 + Math.random() * 3,
+    stepTimer: 0.2,
+    step: Math.random() * 6.28,
+    phase: Math.random() * 6.28,
+    route: null,
+    chargeCd: 5 + Math.random() * 4,
+    chargeDX: 0,
+    chargeDZ: 0,
+    dread: 0,
+    lastDread: -1,
+    swipeT: 0,
+    jaw: 1,
+    roarHold: 1.6,
+    circleDir: Math.random() < 0.5 ? -1 : 1,
+    blinkT: 3 + Math.random() * 4,
+    moved: 0,
+  };
+  game.shake = Math.max(game.shake, 1.05);
+  game.titanDread = Math.max(game.titanDread, 0.35);
+  ui.dreadPulse();
+  if (game.underground) {
+    ui.subtitle("THE DEEP", "Far above, the blast door takes its first hit. The community is alone.", 6000);
+  } else {
+    ui.subtitle("THE BROODMOTHER", "The trees go quiet. Then the ground begins to count her steps.", 6400);
+  }
+  toast("SOMETHING ENORMOUS IS AWAKE", "bad");
+  if (game.nightNumber === 1 && !siege) showHint("SHE CANNOT BE KILLED · LIGHT STOPS HER · DO NOT LET HER REACH YOU", 18);
+  audio.nightfallStinger();
+  audio.titanRoar(58, panTo(spot.x, spot.z));
+}
+
+function clearTitan() {
+  if (!game.titan) return;
+  const mesh = game.titan.mesh;
+  scene.remove(mesh);
+  mesh.traverse((o) => {
+    if (o.isMesh) {
+      o.geometry?.dispose();
+      o.material?.dispose();
+    } else if (o.isSprite) {
+      o.material?.dispose();
+    }
+  });
+  game.titan = null;
+  game.titanDread = 0;
+  ui.setDread(0);
+}
+
+function retreatTitan() {
+  const t = game.titan;
+  if (!t) return;
+  t.state = "retreat";
+  t.stateT = 0;
+  t.attackCd = 99;
+  const away = Math.atan2(t.z - player.pos.z, t.x - player.pos.x);
+  t.retreatX = t.x + Math.cos(away) * 90;
+  t.retreatZ = t.z + Math.sin(away) * 90;
+  audio.titanRetreat(panTo(t.x, t.z));
+  ui.subtitle("THE BROODMOTHER", "She folds back into the treeline. The island exhales.", 4200);
+}
+
+function titanMove(t, tx, tz, speed, dt) {
+  const dx = tx - t.x;
+  const dz = tz - t.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 0.2) {
+    t.moved = 0;
+    return;
+  }
+  let nx = t.x + (dx / d) * speed * dt;
+  let nz = t.z + (dz / d) * speed * dt;
+  if (world.heightAt(nx, nz) < 0.5) {
+    // Slide along the shoreline instead of walking into the sea.
+    nx = t.x - (dz / d) * speed * dt;
+    nz = t.z + (dx / d) * speed * dt;
+  }
+  const p = tempVec.set(nx, 0, nz);
+  world.resolveCollisions(p, 1.05);
+  t.moved = Math.hypot(p.x - t.x, p.z - t.z);
+  t.x = p.x;
+  t.z = p.z;
+  t.y = world.heightAt(t.x, t.z);
+}
+
+function updateTitan(dt) {
+  const t = game.titan;
+  if (!t) return;
+
+  if (t.state === "retreat") {
+    t.stateT += dt;
+    titanMove(t, t.retreatX, t.retreatZ, 9.2, dt);
+    t.heading = dampAngle(t.heading, Math.atan2(t.retreatX - t.x, t.retreatZ - t.z) - Math.PI / 2, 4, dt);
+    t.mesh.rotation.y = t.heading;
+    t.step += dt * 13;
+    animateTitan(t, dt, 9.2);
+    t.dread = Math.max(0, t.dread - dt * 0.65);
+    game.titanDread = t.dread;
+    ui.setDread(t.dread * 0.7);
+    if (t.stateT > 3.2) clearTitan();
+    return;
+  }
+
+  if (!game.nightActive) {
+    clearTitan();
+    return;
+  }
+
+  const inside = world.isInsideBunker(player.pos.x, player.pos.z) || game.underground;
+  const door = world.bunker.doorOutside;
+  const cx = world.bunker.x;
+  const cz = world.bunker.z;
+  const dist = distanceTo(t.x, t.z);
+  const doorDist = Math.hypot(door.x - t.x, door.z - t.z);
+  const pan = panTo(t.x, t.z);
+  let targetX = player.pos.x;
+  let targetZ = player.pos.z;
+  let speed = 0;
+
+  t.attackCd -= dt;
+  t.chargeCd -= dt;
+  t.roarCd -= dt;
+  t.roarHold = Math.max(0, (t.roarHold || 0) - dt);
+  t.swipeT = Math.max(0, t.swipeT - dt);
+  t.blinkT -= dt;
+
+  // Does the flashlight beam currently fall on her?
+  let watched = false;
+  if (!inside && game.flashlightOn && dist < 34 && dist > 0.1) {
+    const f = getForward2D();
+    const dx = t.x - player.pos.x;
+    const dz = t.z - player.pos.z;
+    watched = (dx * f.x + dz * f.y) / dist > 0.83;
+  }
+
+  if (inside) {
+    // The bunker has no back door. If she is behind or beside it, walk her
+    // around the outside to the blast door instead of through the walls.
+    if (!t.route) {
+      t.sideSign = t.x >= cx ? 1 : -1;
+      t.route = t.z < cz + 12 ? "side" : t.z < cz + 31 ? "front" : "door";
+    }
+    if (t.route === "side") {
+      targetX = cx + t.sideSign * 32;
+      targetZ = cz + 6;
+      if (Math.hypot(t.x - targetX, t.z - targetZ) < 3.5) t.route = "sideSouth";
+    } else if (t.route === "sideSouth") {
+      targetX = cx + t.sideSign * 32;
+      targetZ = cz + 22;
+      if (Math.hypot(t.x - targetX, t.z - targetZ) < 3.5) t.route = "front";
+    } else if (t.route === "front") {
+      targetX = cx;
+      targetZ = cz + 40;
+      if (Math.hypot(t.x - targetX, t.z - targetZ) < 3.5) t.route = "door";
+    } else {
+      targetX = door.x;
+      targetZ = door.z;
+    }
+    t.state = "siege";
+    speed = 3.15;
+    if (t.slamT > 0) {
+      t.slamT = Math.max(0, t.slamT - dt);
+      speed = 0;
+      if (t.slamT <= 0) {
+        titanAttackBunker();
+        t.attackCd = Math.max(16, 26 - game.nightNumber * 2);
+      }
+    } else if (doorDist < 7.6 && t.attackCd <= 0) {
+      t.slamT = t.slamDur;
+      t.jaw = 1;
+      t.roarHold = 0.8;
+      audio.titanSnarl(8, pan);
+      game.shake = Math.max(game.shake, 0.3);
+    }
+  } else {
+    t.route = null;
+    t.slamT = 0;
+
+    if (t.state === "siege") t.state = "arrive";
+
+    if (t.state === "arrive") {
+      targetX = player.pos.x;
+      targetZ = player.pos.z;
+      speed = 2.6;
+      if (dist < 32) {
+        t.state = "stalk";
+        t.stateT = 0;
+        t.roarCd = 2.5;
+      }
+    } else if (t.state === "stalk") {
+      t.stateT += dt;
+      if (watched && dist < 30) {
+        // The beam finds her and she simply stops. That is worse.
+        speed = 0;
+        t.jaw = 1;
+        if (!t.watchWarned || game.playSeconds - t.watchWarned > 8) {
+          t.watchWarned = game.playSeconds;
+          audio.titanSnarl(dist, pan);
+        }
+        if (!t.watchTaught) {
+          t.watchTaught = true;
+          ui.subtitle("THE BROODMOTHER", "She stops when the beam finds her. She does not like being seen.", 4200);
+        }
+      } else if (dist > 24) {
+        speed = 1.9;
+      } else if (dist < 12) {
+        speed = 1.5;
+        targetX = t.x * 2 - player.pos.x;
+        targetZ = t.z * 2 - player.pos.z;
+      } else {
+        speed = 1.45;
+        const angle = Math.atan2(t.z - player.pos.z, t.x - player.pos.x) + t.circleDir * 0.6;
+        targetX = player.pos.x + Math.cos(angle) * dist;
+        targetZ = player.pos.z + Math.sin(angle) * dist;
+      }
+      if (t.stateT > 7 + (t.phase % 4) && !watched) {
+        t.state = "hunt";
+        t.stateT = 0;
+        t.chargeCd = 1.4 + Math.random() * 2;
+        audio.titanSnarl(dist, pan);
+      }
+    } else if (t.state === "hunt") {
+      targetX = player.pos.x;
+      targetZ = player.pos.z;
+      speed = 3.45 + game.nightNumber * 0.12;
+      if (watched && dist < 18) speed *= 0.55;
+      if (dist < 21 && dist > 6 && t.chargeCd <= 0) {
+        t.state = "wind";
+        t.stateT = 0;
+        t.jaw = 1;
+        t.roarHold = 1.1;
+        audio.titanChargeScream(dist, pan);
+        game.shake = Math.max(game.shake, 0.45);
+        ui.subtitle("THE BROODMOTHER", "She rears back. Do not be where you were.", 2200);
+      }
+    } else if (t.state === "wind") {
+      speed = 0;
+      t.stateT += dt;
+      targetX = player.pos.x;
+      targetZ = player.pos.z;
+      if (t.stateT > 0.62) {
+        const nd = Math.hypot(player.pos.x - t.x, player.pos.z - t.z) || 1;
+        t.chargeDX = (player.pos.x - t.x) / nd;
+        t.chargeDZ = (player.pos.z - t.z) / nd;
+        t.state = "charge";
+        t.stateT = 0;
+        audio.titanChargeScream(10, pan);
+      }
+    } else if (t.state === "charge") {
+      speed = 8.8;
+      targetX = t.x + t.chargeDX * 30;
+      targetZ = t.z + t.chargeDZ * 30;
+      t.stateT += dt;
+      if (dist < 4.2 && t.attackCd <= 0) titanHitPlayer(t);
+      if (t.stateT > 1.05) {
+        t.state = "recover";
+        t.stateT = 0;
+      }
+    } else if (t.state === "recover") {
+      speed = 0.5;
+      targetX = player.pos.x;
+      targetZ = player.pos.z;
+      t.stateT += dt;
+      if (t.stateT > 1.25) {
+        t.state = "hunt";
+        t.stateT = 0;
+        t.chargeCd = 6 + Math.random() * 4;
+      }
+    }
+
+    if (dist < 4.5 && t.attackCd <= 0) titanHitPlayer(t);
+  }
+
+  const stopDist = inside ? (t.route === "door" ? 5.6 : 0.7) : 3.55;
+  const targetDist = Math.hypot(targetX - t.x, targetZ - t.z);
+  if (t.slamT > 0) {
+    t.moved = 0;
+  } else if (speed > 0 && targetDist > stopDist) {
+    titanMove(t, targetX, targetZ, speed, dt);
+  } else {
+    t.moved = 0;
+  }
+
+  const faceX = inside ? (t.route === "door" ? door.x : targetX) : player.pos.x;
+  const faceZ = inside ? (t.route === "door" ? door.z : targetZ) : player.pos.z;
+  t.heading = dampAngle(t.heading, Math.atan2(faceX - t.x, faceZ - t.z) - Math.PI / 2, t.state === "charge" ? 9 : 4.2, dt);
+  t.mesh.rotation.y = t.heading;
+  t.step += dt * (1.8 + Math.min(speed, 9) * 1.15);
+
+  // Footfalls: sound, shake, and dust carry her distance better than any roar.
+  if (t.moved > 0.002) {
+    t.stepTimer -= dt;
+    if (t.stepTimer <= 0) {
+      t.stepTimer = clamp(1.18 / Math.max(0.7, speed / 3), 0.26, 0.9);
+      audio.titanStep(dist, pan);
+      const close = clamp(1 - dist / 40, 0, 1);
+      game.shake = Math.max(game.shake, close * (t.state === "charge" ? 0.42 : 0.18));
+      if (dist < 42) spawnBurst(t.x, t.y + 0.12, t.z, 0x6b6250, 3);
+    }
+  }
+
+  if (t.roarCd <= 0) {
+    t.roarCd = 8 + Math.random() * 8;
+    t.roarHold = 1.5;
+    t.jaw = 1;
+    audio.titanRoar(dist, pan);
+    if (dist < 34) game.shake = Math.max(game.shake, 0.4);
+    if (dist < 26) {
+      const lines = [
+        "The sound comes from below the ground and all around it.",
+        "A roar rolls through the trees. Nothing answers it.",
+        "She is closer than the sound suggests.",
+        "Something huge drags itself through the brush.",
+      ];
+      ui.subtitle("THE BROODMOTHER", lines[Math.floor(Math.random() * lines.length)], 2800);
+    }
+  }
+
+  // Dread rises with proximity and with the siege itself.
+  const prox = inside ? clamp(1 - doorDist / 30, 0, 1) : clamp(1 - dist / 62, 0, 1);
+  const targetDread = clamp(0.08 + prox * 0.88 + (t.state === "charge" ? 0.12 : 0), 0, 1);
+  t.dread += (targetDread - t.dread) * (1 - Math.exp(-dt * 2.1));
+  game.titanDread = t.dread;
+  const rounded = Math.round(t.dread * 100) / 100;
+  if (rounded !== t.lastDread) {
+    t.lastDread = rounded;
+    ui.setDread(t.dread);
+  }
+
+  if (t.blinkT <= 0) {
+    t.blinkT = 2.5 + Math.random() * 5;
+    t.blink = 0.12;
+  }
+  t.blink = Math.max(0, (t.blink || 0) - dt);
+
+  animateTitan(t, dt, speed);
+}
+
+function titanHitPlayer(t) {
+  t.attackCd = 2.6;
+  t.swipeT = 0.45;
+  t.jaw = 1;
+  t.roarHold = 0.5;
+  if (t.state === "charge" || t.state === "wind") {
+    t.state = "recover";
+    t.stateT = 0;
+  }
+  damagePlayer(46, t.x, t.z, "THE BROODMOTHER CAUGHT YOU", "titan");
+  if (game.state === "playing") triggerScare("brood");
+  game.shake = Math.max(game.shake, 1.15);
+  audio.titanBite();
+  ui.hurtHeavy();
+}
+
+function animateTitan(t, dt, speed) {
+  const rig = t.rig;
+  if (!rig) return;
+  const walk = t.step;
+  const slamPhase = t.slamT > 0 ? clamp(1 - t.slamT / t.slamDur, 0, 1) : 0;
+  const rearP = t.slamT > 0 ? Math.sin(slamPhase * Math.PI) : 0;
+
+  // The whole mass settles and rises with each step.
+  rig.body.position.y = 2.12 + Math.abs(Math.sin(walk)) * 0.055 + (t.state === "charge" ? 0.05 : 0);
+  rig.body.rotation.z = -0.06 + Math.sin(walk * 2) * 0.014 + rearP * 0.38;
+  rig.body.rotation.x = Math.sin(walk) * 0.018;
+
+  const legAmp = clamp(speed * 0.05, 0.02, 0.44);
+  for (const leg of rig.legs) {
+    const swing = Math.sin(walk + leg.phase);
+    leg.hip.rotation.z = leg.baseHip + swing * legAmp;
+    leg.knee.rotation.z = leg.baseKnee - Math.max(0, -swing) * legAmp * 1.15 + Math.max(0, swing) * legAmp * 0.18;
+    leg.ankle.rotation.z = leg.baseAnkle + Math.max(0, -swing) * legAmp * 0.7;
+  }
+
+  // Arms: folded when stalking, reaching during the charge, raised before a slam.
+  let shoulderT = -0.55;
+  let elbowT = 1.05;
+  if (t.slamT > 0) {
+    if (slamPhase < 0.58) {
+      shoulderT = -2.55;
+      elbowT = 0.4;
+    } else {
+      shoulderT = 1.4;
+      elbowT = -0.15;
+    }
+  } else if (t.state === "charge") {
+    shoulderT = 1.38;
+    elbowT = 0.2;
+  } else if (t.swipeT > 0) {
+    shoulderT = 1.6;
+    elbowT = 0.08;
+  } else if (t.state === "stalk") {
+    shoulderT = -0.78;
+    elbowT = 1.0;
+  }
+  for (const arm of rig.arms) {
+    arm.shoulder.rotation.z = lerp(arm.shoulder.rotation.z, shoulderT + arm.side * 0.04, 1 - Math.exp(-dt * 7));
+    arm.elbow.rotation.z = lerp(arm.elbow.rotation.z, elbowT, 1 - Math.exp(-dt * 7));
+    arm.wrist.rotation.z = -0.7 + Math.sin(walk * 0.8 + arm.side) * 0.06;
+  }
+
+  // Jaw. It opens too far and stays open a beat too long.
+  t.jaw = Math.max(0, (t.jaw || 0) - dt * 0.55);
+  const jawTarget = clamp(Math.max(
+    (t.roarHold || 0) > 0 ? 0.95 : 0.1,
+    t.state === "charge" || t.state === "wind" ? 1 : 0,
+    t.jaw || 0,
+    t.swipeT > 0 ? 0.9 : 0
+  ), 0, 1);
+  rig.jawOpen = lerp(rig.jawOpen || 0, jawTarget, 1 - Math.exp(-dt * 11));
+  rig.jaw.rotation.z = -0.12 - rig.jawOpen * 0.95;
+
+  // Head tracks the player's side of the world, then snaps down before a charge.
+  const twitch = Math.sin(game.playSeconds * 0.7 + t.phase) * 0.04 + Math.sin(game.playSeconds * 3.1) * 0.012;
+  rig.head.rotation.y = twitch + (t.state === "stalk" ? 0.1 : 0);
+  rig.head.rotation.z = -0.18 + Math.sin(walk * 0.55) * 0.025 - (t.state === "charge" ? 0.16 : 0) + rearP * 0.5;
+  rig.neck.rotation.z = -0.05 + Math.sin(walk * 0.5) * 0.02 + rearP * 0.2;
+
+  for (let i = 0; i < rig.tailSegs.length; i++) {
+    const seg = rig.tailSegs[i];
+    seg.rotation.y = Math.sin(walk * 0.55 + i * 0.85) * (0.12 + i * 0.035);
+    seg.rotation.z = -0.08 - i * 0.055 + Math.sin(walk * 0.4 + i * 0.6) * 0.04;
+  }
+
+  // Eye-shine, breathing belly-glow, and a blink that makes her feel alive.
+  const blink = t.blink > 0;
+  const glowStrength = blink ? 0.02 : 0.16 + (t.dread || 0) * 0.84;
+  for (const glow of rig.eyeGlows) {
+    glow.material.opacity = glowStrength;
+    glow.scale.setScalar(0.55 + (t.dread || 0) * 0.75);
+  }
+  rig.eyeMat.color.setHex(t.state === "charge" || t.state === "wind" ? 0xff3b1f : 0xff8a42);
+  const breath = 0.1 + Math.sin(game.playSeconds * 1.9 + t.phase) * 0.035;
+  rig.chestGlow.material.opacity = breath + (t.dread || 0) * 0.1;
+  rig.bellyGlow.material.opacity = breath * 0.7;
+
+  t.mesh.position.set(t.x, t.y + Math.abs(Math.sin(walk)) * 0.025, t.z);
+  t.mesh.rotation.z = Math.sin(walk * 0.8) * 0.012;
+}
+
+function titanAttackBunker() {
+  if (!game.nightActive || game.state !== "playing") return;
+  const b = game.bunker;
+  const powerPenalty = b.power <= 0 ? 1.55 : 1;
+  const supplyPenalty = b.supplies < 20 ? 1.3 : 1;
+  const openPenalty = world.bunkerDoorClosed() ? 1 : 1.35;
+  const doorDamage = Math.round((6 + game.nightNumber * 2) * powerPenalty * supplyPenalty * openPenalty);
+  const airDamage = 2 + game.nightNumber + (world.bunkerDoorClosed() ? 0 : 2);
+  b.door = Math.max(0, b.door - doorDamage);
+  b.air = Math.max(0, b.air - airDamage);
+  b.power = Math.max(0, b.power - 2);
+  b.attackCount += 1;
+  b.lastAttack = game.playSeconds;
+  const door = world.bunker.doorOutside;
+  const inside = world.isInsideBunker(player.pos.x, player.pos.z) || game.underground;
+  const impactDist = distanceTo(door.x, door.z);
+  game.shake = Math.max(game.shake, inside ? 1.15 : clamp(1 - impactDist / 45, 0.18, 0.9));
+  game.bunkerFlicker = 1.4;
+  game.titanDread = Math.max(game.titanDread, inside ? 0.9 : 0.45);
+  if (world.joltBunkerDoor) world.joltBunkerDoor(1.5);
+  if (world.rattleVent) world.rattleVent(0.9);
+  if (world.setBunkerDoorHealth) world.setBunkerDoorHealth(b.door / b.doorMax);
+  audio.titanSlam(game.underground ? 18 : Math.hypot(door.x - player.pos.x, door.z - player.pos.z), panTo(door.x, door.z));
+  if (typeof audio.doorHit === "function") audio.doorHit(impactDist, b.door <= 30);
+  audio.creak();
+  audio.titanRoar(game.underground ? 20 : distanceTo(door.x, door.z), panTo(door.x, door.z));
+  if (game.underground) {
+    audio.caveRumble();
+    ui.dreadPulse();
+    ui.subtitle("THE DEEP", "Far above, the blast door buckles. The community is taking the hits for you.", 3800);
+  }
+  spawnBurst(door.x, door.y + 1.4, door.z, 0x8a8474, 9);
+  spawnBurst(door.x, door.y + 0.3, door.z, 0x5d4e3c, 6);
+  if (world.bunker.doorPos) {
+    spawnBurst(world.bunker.doorPos.x, world.bunker.doorPos.y + 2.2, world.bunker.doorPos.z, 0x6b6250, 7);
+  }
+  if (inside) {
+    spawnBurst(player.pos.x + (Math.random() - 0.5) * 3, player.pos.y + 3.2, player.pos.z + (Math.random() - 0.5) * 3, 0x6b6250, 5);
+  }
+  toast(`THE DOOR SHUDDERS · ${Math.round(b.door)}%`, b.door < 30 ? "bad" : "warn");
+  refreshBunkerCard();
+  if (game.menu === "bunker") ui.openBunker(uiState());
+  // At low door integrity she sometimes gets her face to the seam.
+  if (inside && !game.underground && impactDist < 16) {
+    const doorPeek = b.door <= b.doorMax * 0.35 && Math.random() < 0.38;
+    const ventPeek = b.air <= 30 && Math.random() < 0.24;
+    if (doorPeek || ventPeek) {
+      setTimeout(() => {
+        if (game.state === "playing" && !game.scare.active) triggerScare("brood");
+      }, 320);
+    }
+  }
+  if (b.door <= 0) bunkerBreach();
+}
+
+function bunkerBreach() {
+  if (game.state !== "playing" || game.flags.breach) return;
+  game.flags.breach = true;
+  game.deathReason = "THE BLAST DOOR GAVE WAY";
+  game.bunker.supplies = Math.max(0, game.bunker.supplies - 15);
+  world.setBunkerDoorClosed(true);
+  if (world.setBunkerBreach) world.setBunkerBreach();
+  if (world.joltBunkerDoor) world.joltBunkerDoor(2.4);
+  game.shake = 2.2;
+  game.bunkerFlicker = 2.5;
+  audio.titanSlam(2, 0);
+  if (typeof audio.breachAlarm === "function") audio.breachAlarm();
+  triggerScare("brood", { force: true, dur: 1.55 });
+  setTimeout(() => {
+    if (game.state === "playing") die();
+  }, 1100);
+}
+
+function updateBunkerSystems(dt) {
+  const b = game.bunker;
+  const wasPowered = b.power > 0;
+  const doorOpen = game.nightActive && !world.bunkerDoorClosed();
+  if (world.setBunkerDoorWarning) world.setBunkerDoorWarning(doorOpen);
+  b.power = Math.max(0, b.power - dt * (game.nightActive ? 0.12 : 0.025));
+  game.bunkerFlicker = Math.max(0, game.bunkerFlicker - dt);
+  if (world.setBunkerDoorHealth) world.setBunkerDoorHealth(b.door / b.doorMax);
+  if (world.bunker.lights) {
+    const factor = b.power > 0 ? 1 : 0.08;
+    const calm = b.door > b.doorMax * 0.35 ? 1 : 0.55 + Math.random() * 0.4;
+    const flicker = game.bunkerFlicker > 0 && Math.random() < 0.45 ? 0.18 : calm;
+    const emergency = b.power <= 0 || b.door <= b.doorMax * 0.22;
+    for (const entry of world.bunker.lights) {
+      if (!entry.baseColor) entry.baseColor = entry.light.color.clone();
+      entry.light.color.copy(entry.baseColor);
+      if (emergency) entry.light.color.lerp(EMERGENCY_LIGHT, 0.65);
+      entry.light.intensity = entry.base * factor * flicker;
+    }
+  }
+  if (world.bunker.doorLampGlow) {
+    const hit = game.bunkerFlicker > 0;
+    world.bunker.doorLampGlow.material.opacity = hit ? 0.35 + Math.random() * 0.65 : 0.4;
+    world.bunker.doorLampGlow.scale.setScalar(hit ? 1.5 + Math.random() * 1.2 : 1.4);
+  }
+  if (wasPowered && b.power <= 0) {
+    audio.error();
+  }
+  // Wordless warning cues for systems that are close to failing.
+  const warn = (key, interval = 17) => {
+    if (game.playSeconds - (game[key] || -60) < interval) return false;
+    game[key] = game.playSeconds;
+    return true;
+  };
+  if (b.door > 0 && b.door <= b.doorMax * 0.25 && warn("_doorWarn")) {
+    audio.error();
+    if (world.joltBunkerDoor) world.joltBunkerDoor(0.16);
+  }
+  if (b.air <= 22 && warn("_airWarnCue")) {
+    audio.error();
+    if (world.rattleVent) world.rattleVent(0.6);
+  }
+  if (b.power <= 15 && warn("_powerWarnCue")) audio.error();
+  if (doorOpen) {
+    b.air = Math.max(0, b.air - dt * 0.32);
+    b.power = Math.max(0, b.power - dt * 0.1);
+    if (warn("_openDoorWarnCue", 14)) {
+      audio.error();
+      game.bunkerFlicker = Math.max(game.bunkerFlicker, 0.8);
+    }
+  }
+  if (world.isInsideBunker(player.pos.x, player.pos.z) && b.air < 22) {
+    game.stats.health = Math.max(0, game.stats.health - dt * (b.air <= 0 ? 0.8 : 0.25));
+    if (game.playSeconds - (game._airWarn || -30) > 25) {
+      game._airWarn = game.playSeconds;
+      toast(b.air <= 0 ? "THE AIR IS UNBREATHABLE" : "THE AIR SCRUBBER IS FAILING", "bad");
+    }
+    if (game.stats.health <= 0) {
+      game.deathReason = b.air <= 0 ? "THE AIR TURNED BAD" : "THE SCRUBBER FAILED";
+      die();
+    }
+  }
+}
+
+function onDawn() {
+  if (!game.nightActive) return;
+  game.flags.night = false;
+  game.nightActive = false;
+  world.setStorm(false);
+  world.setBunkerDoorClosed(false);
+  game.doorCycle = 0;
+  if (world.setBunkerDoorHealth) world.setBunkerDoorHealth(game.bunker.door / game.bunker.doorMax);
+  retreatTitan();
+  clearMonsters(false);
+  clearTenants(false);
+  ui.setDread(0);
+  game.titanDread = 0;
+  game.nightsSurvived += 1;
+  const b = game.bunker;
+  b.supplies = Math.max(0, b.supplies - (10 + game.nightNumber * 3));
+  b.power = Math.max(0, b.power - 12);
+  game.nightNumber = game.nightsSurvived + 1;
+  if (game.nightsSurvived >= NIGHTS_TO_SURVIVE) {
+    winGame();
+    return;
+  }
+  ui.chapter("DAWN", `NIGHT ${game.nightsSurvived} SURVIVED`, game.underground ? "CLIMB OUT · THE DOOR HELD WITHOUT YOU" : "REPAIR THE BUNKER BEFORE DARK", 4200);
+  toast(b.supplies <= 0 ? "THE COMMUNITY IS STARVING" : "DAWN · THE BROODMOTHER RETREATS", b.supplies <= 0 ? "bad" : "good");
+  audio.setEnvironment({ storm: 0, night: 0, finale: false });
+  refreshBunkerCard();
+}
+
+function clearMonsters(fade = true) {
+  for (const c of game.crawlers) {
+    if (fade) {
+      c.dead = true;
+      c.deathT = 0.9;
+    } else {
+      scene.remove(c.mesh);
+    }
+  }
+  game.crawlers = [];
+}
+
+function clearTenants(fade = true) {
+  for (const t of game.tenants) {
+    if (fade) {
+      t.vanish = 0.4;
+    } else {
+      scene.remove(t.mesh);
+    }
+  }
+  if (!fade) game.tenants = [];
+}
+
+function enterCave(id) {
+  if (!isPlaying() || game.paused || game.menu || ui.isDialogueOpen()) return;
+  const entry = world.caveMaze?.entrances.find((e) => e.id === id);
+  if (!entry) return;
+  setPaused(true);
+  clearKeys();
+  ui.fade(true, 320);
+  setTimeout(() => {
+    if (game.state !== "playing") return;
+    game.underground = true;
+    game.caveScares = {};
+    game.caveScareTimer = 18 + Math.random() * 10;
+    game.caveDarkUntil = 0;
+    world.setUnderground(true);
+    world.setCaveLights(true);
+    player.pos.set(entry.maze.x, world.caveMaze.floorY, entry.maze.z);
+    player.yaw = entry.maze.yaw;
+    player.pitch = 0;
+    player.vy = 0;
+    player.grounded = true;
+    player.swimming = false;
+    player.wading = false;
+    player.jumpQueued = false;
+    player.camY = player.pos.y;
+    game.invuln = 3;
+    ui.fade(false, 850);
+    ui.chapter("THE DEEP", "BENEATH THE ISLAND", "THE MAP ENDS AT THE SURFACE", 4800);
+    showHint("FIND A LADDER OUT · THE DARK IS NOT EMPTY", 16);
+    audio.caveRumble();
+    audio.setEnvironment({ cave: 1, storm: 0, fire: 0, shore: 0, night: 0 });
+    ui.setObjectiveVisible(false);
+    setPaused(false);
+    setTimeout(attemptResume, 80);
+  }, 340);
+}
+
+function exitCave(id) {
+  if (!isPlaying() || game.paused || game.menu || ui.isDialogueOpen()) return;
+  const exit = world.caveMaze?.exits.find((e) => e.id === id);
+  if (!exit) return;
+  setPaused(true);
+  clearKeys();
+  ui.fade(true, 320);
+  setTimeout(() => {
+    if (game.state !== "playing") return;
+    game.underground = false;
+    game.caveDarkUntil = 0;
+    world.setUnderground(false);
+    world.setCaveLights(true);
+    const surfaceY = exit.surface.y ?? world.heightAt(exit.surface.x, exit.surface.z);
+    player.pos.set(exit.surface.x, surfaceY, exit.surface.z);
+    player.yaw = exit.surface.yaw || 0;
+    player.pitch = 0;
+    player.vy = 0;
+    player.grounded = true;
+    player.swimming = false;
+    player.wading = false;
+    player.jumpQueued = false;
+    player.camY = player.pos.y;
+    game.invuln = 2;
+    ui.fade(false, 850);
+    ui.chapter("THE SURFACE", isNightNow() ? "THE NIGHT IS STILL HERE" : "BACK UNDER THE SKY", exit.name, 3600);
+    showHint("THE BUNKER IS WAITING", 8);
+    audio.setEnvironment({ cave: 0 });
+    setPaused(false);
+    setTimeout(attemptResume, 80);
+  }, 340);
+}
+
+function spawnCaveCrawlers(count, cx, cz, radius = 8) {
+  const maze = world.caveMaze;
+  if (!maze) return;
+  const alive = game.crawlers.filter((c) => !c.dead && c.cave).length;
+  count = Math.min(count, Math.max(0, 4 - alive));
+  let spawned = 0;
+  for (let i = 0; i < count * 4 && spawned < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = 3.5 + Math.random() * radius;
+    const x = cx + Math.cos(a) * r;
+    const z = cz + Math.sin(a) * r;
+    if (x < maze.bounds.minX + 1 || x > maze.bounds.maxX - 1) continue;
+    if (z < maze.bounds.minZ + 1 || z > maze.bounds.maxZ - 1) continue;
+    if (world.floorAt(x, z) < maze.floorY - 1) continue;
+    const c = spawnCrawlerAt(x, z, { ambush: true, cave: true });
+    if (c) {
+      c.dropT = 0.55;
+      c.dropFromY = c.y + 3.1;
+      c.mesh.position.y = c.dropFromY;
+      c.mesh.rotation.x = -0.9;
+      spawned++;
+    }
+  }
+}
+
+function triggerCaveScare(scare) {
+  if (scare.type === "whisper") {
+    audio.tenantWhisper(4);
+    ui.subtitle(null, scare.text || "Something whispers from the next tunnel.", 4200);
+  } else if (scare.type === "jumpscare") {
+    triggerScare("crawler");
+    audio.crawlerScream(3, true);
+    game.shake = Math.max(game.shake, 0.9);
+    spawnCaveCrawlers(2, scare.x, scare.z, 7);
+  } else if (scare.type === "lights") {
+    world.setCaveLights(false);
+    game.caveDarkUntil = game.playSeconds + 6.5;
+    audio.caveRumble();
+    game.shake = Math.max(game.shake, 0.35);
+    ui.subtitle(null, scare.text || "The dark closes in.", 4200);
+  } else if (scare.type === "crawlers") {
+    spawnCaveCrawlers(scare.count || 2, scare.x, scare.z, 9);
+    audio.crawlerScream(6, true);
+    if (scare.text) ui.subtitle(null, scare.text, 3400);
+  } else if (scare.type === "pool") {
+    audio.splash();
+    spawnCaveCrawlers(2, scare.x, scare.z, 6);
+    game.shake = Math.max(game.shake, 0.3);
+    ui.subtitle(null, "The black water breaks.", 3400);
+  } else if (scare.type === "tremor") {
+    audio.caveRumble();
+    game.shake = Math.max(game.shake, 0.75);
+    spawnBurst(player.pos.x + (Math.random() - 0.5) * 4, player.pos.y + 3.4, player.pos.z + (Math.random() - 0.5) * 4, 0x6b6250, 9);
+    ui.subtitle(null, scare.text || "The ceiling sheds dust.", 3600);
+  }
+}
+
+function ambientCaveScare() {
+  const roll = Math.random();
+  if (roll < 0.34) {
+    audio.tenantWhisper(4);
+    ui.subtitle(null, ["You hear your own breathing twice.", "Something drags across stone.", "A voice with no words answers the dark."][Math.floor(Math.random() * 3)], 3600);
+  } else if (roll < 0.58) {
+    audio.caveRumble();
+    game.shake = Math.max(game.shake, 0.35);
+  } else if (roll < 0.78) {
+    audio.crawlerScream(9, true);
+  } else {
+    spawnCaveCrawlers(1, player.pos.x, player.pos.z, 12);
+  }
+}
+
+function updateCaveArea(dt) {
+  if (!game.underground) return;
+  if (game.caveDarkUntil && game.playSeconds > game.caveDarkUntil) {
+    game.caveDarkUntil = 0;
+    world.setCaveLights(true);
+    toast("THE TORCHES CATCH AGAIN", "warn");
+  }
+  for (const scare of world.caveMaze.scares) {
+    if (game.caveScares[scare.id]) continue;
+    if (Math.hypot(player.pos.x - scare.x, player.pos.z - scare.z) > scare.r) continue;
+    game.caveScares[scare.id] = true;
+    triggerCaveScare(scare);
+  }
+  game.caveScareTimer -= dt;
+  if (game.caveScareTimer <= 0) {
+    game.caveScareTimer = 22 + Math.random() * 24;
+    ambientCaveScare();
+  }
+}
+
+function updateTriggers() {
+  const wreck = world.landmarks.wreck;
+  if (!game.flags.wreckTrigger && distanceTo(wreck.x, wreck.z) < 20) {
+    game.flags.wreckTrigger = true;
+    const p = findSpawnAround(wreck.x, wreck.z, 5, 12);
+    if (p) spawnCrawlerAt(p.x, p.z, { ambush: true });
+    triggerScare("crawler");
+  }
+  const outpost = world.landmarks.bunker;
+  if (!game.flags.bunkerTrigger && distanceTo(outpost.x, outpost.z) < 15) {
+    game.flags.bunkerTrigger = true;
+    audio.creak();
+    const p = findSpawnAround(outpost.x, outpost.z, 3, 8);
+    if (p) spawnCrawlerAt(p.x, p.z, { ambush: true });
+    triggerScare("crawler");
+  }
+
+  // Abandoned camps are not as empty as they look.
+  for (const site of world.campSites) {
+    if (game.campsTriggered[site.id]) continue;
+    if (distanceTo(site.x, site.z) > 13) continue;
+    game.campsTriggered[site.id] = true;
+    spawnCrawlerAt(site.ambush.x, site.ambush.z, { ambush: true });
+    audio.crawlerScream(12, true);
+    triggerScare("crawler");
+    game.shake = Math.max(game.shake, 0.25);
+  }
+
+  // The cave is worse.
+  const cave = world.cave;
+  if (!game.flags.caveEntered && Math.hypot(player.pos.x - cave.entrance.x, player.pos.z - cave.entrance.z) < 13) {
+    game.flags.caveEntered = true;
+    for (let i = 0; i < 4; i++) {
+      const spot = cave.spawnSpots[i % cave.spawnSpots.length];
+      spawnCrawlerAt(spot.x, spot.z, { ambush: true, cave: true });
+    }
+    triggerScare("crawler", { force: true });
+    audio.crawlerScream(3, true);
+    game.shake = 0.7;
+  }
+  for (const trigger of cave.triggers) {
+    if (game.caveTriggers[trigger.id]) continue;
+    if (Math.hypot(player.pos.x - trigger.x, player.pos.z - trigger.z) > trigger.r) continue;
+    game.caveTriggers[trigger.id] = true;
+    const count = trigger.id === "caveDeep" ? 3 : 2;
+    for (let i = 0; i < count; i++) {
+      const spot = cave.spawnSpots[Math.floor(Math.random() * cave.spawnSpots.length)];
+      spawnCrawlerAt(spot.x, spot.z, { ambush: true, cave: true });
+    }
+    if (trigger.id !== "caveEntry") {
+      triggerScare("crawler");
+      game.shake = 0.8;
+      audio.crawlerScream(2, true);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Player death / win
+// ---------------------------------------------------------------------------
+
+function die() {
+  if (game.state !== "playing") return;
+  game.state = "dead";
+  game.paused = true;
+  game.deaths += 1;
+  releaseLock();
+  clearKeys();
+  audio.death();
+  audio.setEnvironment({ health: 100, finale: false, storm: 0, dread: 0 });
+  ui.setPrompt(null);
+  ui.setHint("");
+  ui.setCrosshair(null);
+  const killedByBrood = /BROODMOTHER|BLAST DOOR|HER/i.test(game.deathReason);
+  const killedByTenant = /TENANT/i.test(game.deathReason);
+  if (killedByBrood) {
+    triggerScare("brood", { force: true, dur: 1.5 });
+    audio.titanRoar(0, 0);
+    game.titanDread = 0;
+  } else if (killedByTenant) {
+    triggerScare("tenant", { force: true, dur: 1.4 });
+  } else if (/CRAWLER/i.test(game.deathReason)) {
+    triggerScare("crawler", { force: true, dur: 1.35 });
+  }
+  ui.setDread(0);
+  const stats = `NIGHTS <strong>${game.nightsSurvived}/${NIGHTS_TO_SURVIVE}</strong> · DOOR <strong>${Math.round(game.bunker.door)}%</strong> · AIR <strong>${Math.round(game.bunker.air)}%</strong>`;
+  const deathDelay = killedByBrood ? 1500 : killedByTenant || /CRAWLER/i.test(game.deathReason) ? 1400 : 700;
+  setTimeout(() => ui.showDeath(stats), deathDelay);
+  setTimeout(() => {
+    if (game.state !== "dead" || !game.scare.active) return;
+    game.scare.active = false;
+    removeScareHead();
+    document.body.classList.remove("scare-on");
+  }, 1900);
+}
+
+function respawn() {
+  if (game.state !== "dead") return;
+  if (ui.el.death.hidden) return;
+  requestLock();
+  ui.hideDeath();
+  ui.fade(true, 500);
+  setTimeout(() => {
+    const diedAtNight = game.nightActive || isNightNow();
+    clearMonsters(false);
+    clearTenants(false);
+    clearTitan();
+    if (diedAtNight) {
+      game.nightActive = false;
+      game.flags.night = false;
+      game.hour = 6.0;
+      world.setStorm(false);
+      game.bunker.door = Math.max(35, game.bunker.door);
+      game.bunker.air = Math.max(50, game.bunker.air);
+      game.bunker.power = Math.max(50, game.bunker.power);
+    }
+    world.setHour(game.hour);
+    world.setBunkerDoorClosed(false);
+    if (world.setBunkerDoorHealth) world.setBunkerDoorHealth(game.bunker.door / game.bunker.doorMax);
+    game.doorCycle = 0;
+    game.scare.active = false;
+    game.scare.cooldown = 0;
+    removeScareHead();
+    document.body.classList.remove("scare-on");
+    game.underground = false;
+    game.caveScares = {};
+    game.caveScareTimer = 0;
+    game.caveDarkUntil = 0;
+    world.setUnderground(false);
+    world.setCaveLights(true);
+    const spawn = world.getSpawn();
+    player.pos.copy(spawn);
+    player.yaw = 0;
+    player.pitch = 0;
+    player.stepDist = 0;
+    player.swimming = false;
+    player.wading = false;
+    player.vy = 0;
+    player.grounded = true;
+    player.jumpQueued = false;
+    player.camY = player.pos.y;
+    game.stats.health = 60;
+    game.stats.hunger = Math.max(50, game.stats.hunger);
+    game.stats.thirst = Math.max(50, game.stats.thirst);
+    game.stats.warmth = 92;
+    game.stats.stamina = 100;
+    game.invuln = 1.2;
+    game.flashlightOn = false;
+    world.flashlight.visible = false;
+    game.shake = 0;
+    game.titanDread = 0;
+    ui.setDread(0);
+    game.flags.breach = false;
+    game.deathReason = "";
+    game.nightNumber = game.nightsSurvived + 1;
+    game.state = "playing";
+    game.paused = document.pointerLockElement !== canvas;
+    refreshBunkerCard();
+    ui.fade(false, 900);
+    ui.chapter("YOU WAKE IN THE BUNKER", "THE COMMUNITY PATCHED YOU UP", diedAtNight ? "SOMETHING TOOK THE NIGHT" : "THE DAY IS STILL YOURS", 3600);
+    showHint("REPAIR THE DOOR AND AIR VENT BEFORE DARK", 14);
+    toast("YOU LOST TIME", "warn");
+    setTimeout(attemptResume, 100);
+  }, 550);
+}
+
+function winGame() {
+  if (game.state !== "playing") return;
+  game.state = "won";
+  game.paused = true;
+  releaseLock();
+  clearKeys();
+  game.scare.active = false;
+  removeScareHead();
+  document.body.classList.remove("scare-on");
+  clearTitan();
+  clearMonsters(false);
+  clearTenants(false);
+  game.underground = false;
+  game.caveScares = {};
+  game.caveDarkUntil = 0;
+  world.setUnderground(false);
+  world.setCaveLights(true);
+  game.titanDread = 0;
+  ui.setDread(0);
+  world.setStorm(false);
+  world.setBunkerDoorClosed(false);
+  game.hour = 6.2;
+  world.setHour(6.2);
+  ui.setPrompt(null);
+  ui.setHint("");
+  ui.setCrosshair(null);
+  audio.victory();
+  audio.setEnvironment({ health: 100, finale: false, storm: 0, night: 0, fire: 0, shore: 0 });
+  ui.fade(true, 1600);
+  const mins = formatMinutes(game.playSeconds);
+  const stats = `${NIGHTS_TO_SURVIVE} NIGHTS · ${mins} · REPAIRS <strong>${game.repairs}</strong> · KILLS <strong>${game.kills}</strong> · WAKINGS <strong>${game.deaths}</strong>`;
+  setTimeout(() => {
+    ui.showHud(false);
+    ui.showWin(stats);
+    ui.fade(false, 1200);
+  }, 1550);
+}
+
+// ---------------------------------------------------------------------------
+// Prompts and HUD
+// ---------------------------------------------------------------------------
+
+function updatePrompt() {
+  if (!isPlaying() || game.paused || game.menu || ui.isDialogueOpen() || game.scare.active) {
+    ui.setPrompt(null);
+    ui.setCrosshair(null);
+    return;
+  }
+  const enemy = nearestCrawlerInFront(4.2, 0.2);
+  if (enemy && enemy.d < 3.6) {
+    ui.setPrompt(game.equipped === "fists" ? "STRIKE · BARE HANDS" : "STRIKE", "LMB", "enemy");
+    ui.setCrosshair("enemy");
+    return;
+  }
+  if (game.titan) {
+    const d = Math.hypot(game.titan.x - player.pos.x, game.titan.z - player.pos.z);
+    if (d < 12) {
+      ui.setPrompt("RUN", "SHIFT", "enemy");
+      ui.setCrosshair("enemy");
+      return;
+    }
+  }
+  const dir = getForward2D();
+  const tree = world.findTreeInFront(camera.position, dir, 3.5);
+  if (tree) {
+    if (game.equipped === "hatchet") {
+      ui.setPrompt("CHOP TREE", "LMB");
+      ui.setCrosshair("target");
+      return;
+    }
+  }
+  const near = world.nearestInteractable(player.pos, 4.2);
+  if (near) {
+    const item = near.item;
+    let text = item.label || "INTERACT";
+    let key = "E";
+    let tone = "";
+    if (item.kind === "campfire") {
+      const f = item.fire;
+      if (!f.lit) text = (game.inventory.wood >= 2) ? "RELIGHT THE FIRE" : "FIRE IS OUT · NEED WOOD";
+      else if (game.inventory.rawMeat > 0) text = "COOK RAW MEAT";
+      else if (game.inventory.wood > 0) text = "FEED THE FIRE";
+      else text = "WARM YOURSELF";
+    } else if (item.kind === "bunkerDoor") {
+      text = world.bunkerDoorClosed() ? "OPEN THE BLAST DOOR" : "CLOSE THE BLAST DOOR";
+    } else if (item.kind === "workbench" || item.kind === "airvent" || item.kind === "supplies" || item.kind === "generator") {
+      text = item.label.toUpperCase();
+    } else if (item.kind === "medic") {
+      text = "ASK THE MEDIC · 5 SCRAP";
+    } else if (item.kind === "tokar") {
+      text = "TALK TO TOKAR";
+    } else if (item.kind === "vera") {
+      text = "TRADE WITH VERA";
+    } else if (item.kind === "water") {
+      text = "DRINK FROM THE POND";
+    } else if (item.kind === "part") {
+      text = item.label;
+    } else if (item.kind === "cache") {
+      text = item.label;
+    } else if (item.kind === "node") {
+      text = item.label;
+    }
+    ui.setPrompt(text, key, tone);
+    ui.setCrosshair("target");
+    return;
+  }
+  ui.setPrompt(null);
+  ui.setCrosshair(null);
+}
+
+function updateHud(dt) {
+  game.lastHud += dt;
+  game.lastObjective += dt;
+  game.lastTasks += dt;
+  game.lastPrompt += dt;
+  game.lastDiscovery += dt;
+  game.lastAudioEnv += dt;
+  if (game.lastHud > 0.12) {
+    game.lastHud = 0;
+    ui.updateVitals(game.stats, game.inventory, game.equipped, game.unlocked);
+    ui.setTime(game.hour, game.day, game.nightNumber);
+    ui.setCompass(player.yaw, []);
+    if (game.hintText && game.playSeconds > game.hintUntil) hideHint();
+  }
+  if (game.lastObjective > 0.2) {
+    game.lastObjective = 0;
+    refreshBunkerCard();
+  }
+  if (game.lastTasks > 0.5) {
+    game.lastTasks = 0;
+    updateTasks();
+  }
+  if (game.lastPrompt > 0.1) {
+    game.lastPrompt = 0;
+    updatePrompt();
+  }
+  if (game.lastDiscovery > 0.55) {
+    game.lastDiscovery = 0;
+    for (const id of LANDMARK_ORDER) {
+      if (id === "shore" || game.discovered.has(id)) continue;
+      const lm = world.landmarks[id];
+      if (Math.hypot(lm.x - player.pos.x, lm.z - player.pos.z) < 26) {
+        game.discovered.add(id);
+        toast(`FOUND · ${lm.name.toUpperCase()}`, "good");
+        audio.ui();
+      }
+    }
+  }
+  if (game.lastAudioEnv > 0.25) {
+    game.lastAudioEnv = 0;
+    const fire = game.underground ? null : nearestLitFire(player.pos.x, player.pos.z);
+    const inside = world.isInsideBunker(player.pos.x, player.pos.z);
+    const fireProx = inside ? 1 : game.underground ? 0 : fire ? clamp(1 - fire.d / 22, 0, 1) : 0;
+    const shoreProx = clamp(1 - Math.abs(Math.hypot(player.pos.x, player.pos.z) - 300) / 100, 0, 1);
+    audio.setEnvironment({
+      night: isNightNow() ? 1 : 0,
+      storm: world.storm ? 1 : 0,
+      fire: fireProx,
+      health: game.stats.health,
+      finale: game.nightActive,
+      shore: shoreProx,
+      dread: game.titanDread || 0,
+      cave: game.underground ? 1 : 0,
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Camera and view weapon
+// ---------------------------------------------------------------------------
+
+function updateCamera(dt) {
+  if (game.state === "title" || game.state === "starting") return;
+  const bob = player.swimming
+    ? Math.sin(player.bobTime * 1.35) * 0.035 + Math.sin(performance.now() * 0.0015) * 0.012
+    : player.moving && !player.wading
+      ? Math.sin(player.bobTime * 2) * (player.sprinting ? 0.045 : 0.028)
+      : Math.sin(performance.now() * 0.0012) * 0.004;
+  const roll = player.moving ? Math.sin(player.bobTime) * 0.006 : 0;
+  player.camY = lerp(player.camY, player.pos.y, 1 - Math.exp(-dt * (player.grounded ? 18 : 42)));
+  game.shake = Math.max(0, game.shake - dt * 1.8);
+  const shakeX = game.shake ? (Math.random() - 0.5) * game.shake * 0.06 : 0;
+  const shakeY = game.shake ? (Math.random() - 0.5) * game.shake * 0.04 : 0;
+  camera.position.set(player.pos.x, player.camY + player.eye + bob, player.pos.z);
+  camera.rotation.set(player.pitch + shakeY, player.yaw + shakeX, roll);
+  // Fear narrows the world and pulls the lens tight when she charges.
+  const chargeFov = game.titan && (game.titan.state === "charge" || game.titan.state === "wind") ? 5 : 0;
+  const scareFov = game.scare.active ? -12 : 0;
+  const targetFov = 64 + (game.titanDread || 0) * 3.5 + chargeFov + scareFov;
+  if (Math.abs(camera.fov - targetFov) > 0.02) {
+    camera.fov = lerp(camera.fov, targetFov, 1 - Math.exp(-dt * 3.2));
+    camera.updateProjectionMatrix();
+  }
+  // Flashlight follows the eye.
+  camera.getWorldDirection(dir3);
+  world.flashlight.position.copy(camera.position);
+  world.flashlight.target.position.copy(camera.position).addScaledVector(dir3, 30);
+  world.flashlight.target.updateMatrixWorld();
+  if (game.flashlightOn && game.stats.battery > 0) {
+    world.flashlight.visible = true;
+    const low = game.stats.battery < 18;
+    let intensity = low ? 34 + Math.sin(performance.now() * 0.04) * 8 : 46;
+    if (game.titan) {
+      const td = distanceTo(game.titan.x, game.titan.z);
+      if (td < 28) intensity *= 0.45 + Math.random() * 0.55;
+    }
+    if (game.scare.active) intensity *= 0.2;
+    world.flashlight.intensity = intensity;
+    world.flashlight.distance = 25;
+    world.flashlight.angle = 0.33;
+  } else {
+    world.flashlight.visible = false;
+    world.flashlight.intensity = 0;
+  }
+  // View weapon follows the camera.
+  const showWeapon = isPlaying() && !game.menu && !ui.isDialogueOpen() && !game.paused && !game.scare.active && game.state === "playing";
+  const lampOn = game.lampOn && game.stats.lamp > 0 && showWeapon;
+  lampLight.intensity = lampOn ? 11 + Math.sin(performance.now() * 0.018) * 1.5 : 0;
+  lampView.visible = lampOn;
+  viewGroup.visible = showWeapon;
+  if (showWeapon) {
+    const model = viewModels[game.equipped];
+    if (model) {
+      const b = model.userData.base;
+      const swingP = game.viewSwing > 0 ? 1 - game.viewSwing / 0.34 : 0;
+      const swing = Math.sin(swingP * Math.PI);
+      const idle = Math.sin(performance.now() * 0.0014) * 0.004 + Math.sin(player.bobTime * 2) * 0.006;
+      if (game.equipped === "spear") {
+        model.position.set(b.x + Math.cos(swing * Math.PI * 0.5) * -0.02, b.y + idle - swing * 0.08, b.z - swing * 0.42);
+        model.rotation.set(b.rx - swing * 0.12, b.ry, b.rz + swing * 0.04);
+      } else if (game.equipped === "hatchet") {
+        model.position.set(b.x - swing * 0.06, b.y + idle - swing * 0.13, b.z - swing * 0.16);
+        model.rotation.set(b.rx - swing * 0.65, b.ry + swing * 0.2, b.rz + swing * 0.45);
+      } else {
+        model.position.set(b.x + idle * 0.3, b.y + idle, b.z - swing * 0.26);
+        model.rotation.set(b.rx - swing * 0.4, b.ry, b.rz);
+      }
+    }
+  }
+}
+
+function updateViewSwing(dt) {
+  game.viewSwing = Math.max(0, game.viewSwing - dt);
+}
+
+// ---------------------------------------------------------------------------
+// Main simulation
+// ---------------------------------------------------------------------------
+
+function simulate(dt) {
+  if (!isPlaying() || game.paused) return;
+  game.playSeconds += dt;
+  updateScare(dt);
+  game.invuln = Math.max(0, game.invuln - dt);
+  game.attackCooldown = Math.max(0, game.attackCooldown - dt);
+  game.viewSwing = Math.max(0, game.viewSwing - dt);
+  game.shake = Math.max(0, game.shake - dt * 1.6);
+  const prevHour = game.hour;
+  game.hour += dt * HOURS_PER_SECOND;
+  if (game.hour >= 24) {
+    game.hour -= 24;
+    game.day += 1;
+  }
+  game.lastHour = prevHour;
+  world.setHour(game.hour);
+  movePlayer(dt);
+  if (game.state !== "playing") return;
+  updatePlayerVertical(dt);
+  updateSurvival(dt);
+  if (game.state !== "playing") return;
+  updateTriggers();
+  updateCaveArea(dt);
+  updateCrawlers(dt);
+  if (game.state !== "playing") return;
+  updateNightSpawning(dt);
+  updateNightTransitions();
+  if (game.state !== "playing") return;
+  updateTitan(dt);
+  if (game.state !== "playing") return;
+  updateBunkerSystems(dt);
+  if (game.state !== "playing") return;
+  if (game.doorCycle > 0) {
+    game.doorCycle = Math.max(0, game.doorCycle - dt);
+    if (world.isInsideBunker(player.pos.x, player.pos.z)) game.doorCycle = Math.min(game.doorCycle, 0.55);
+    if (game.doorCycle <= 0 && !world.bunkerDoorClosed()) {
+      world.setBunkerDoorClosed(true);
+      audio.creak();
+      game.shake = Math.max(game.shake, 0.2);
+    }
+  }
+  if (game.nightActive) {
+    game.tenantTimer -= dt;
+    if (game.tenantTimer <= 0) {
+      game.tenantTimer = 20 + Math.random() * 18;
+      if (game.tenants.length < 2) spawnTenant();
+    }
+  }
+  updateTenants(dt);
+  updateEffects(dt);
+  updateHud(dt);
+  audio.update(dt);
+}
+
+// ---------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------
+
+window.addEventListener("keydown", (event) => {
+  const code = event.code;
+  if (code === "Tab" || code === "Space") event.preventDefault();
+  if (game.state === "title" || game.state === "starting") {
+    if (code === "Enter" || code === "Space") startGame();
+    return;
+  }
+  if (game.state === "dead") {
+    if (code === "Enter" || code === "Space") respawn();
+    return;
+  }
+  if (game.state === "won") {
+    if (code === "Enter" || code === "Space") window.location.reload();
+    return;
+  }
+  if (ui.isDialogueOpen()) {
+    if (code === "Enter" || code === "Space" || code === "KeyE") advanceDialogue();
+    if (code === "Escape") {
+      // Continue the conversation rather than trapping the player in it.
+      advanceDialogue();
+    }
+    return;
+  }
+  if (game.menu) {
+    if (code === "Escape") closePanel(game.menu);
+    else if (code === "Tab" && game.menu === "craft") closePanel("craft");
+    else if (code === "KeyM" && game.menu === "map") closePanel("map");
+    else if (code === "KeyI" && game.menu === "bag") closePanel("bag");
+    return;
+  }
+  if (!isPlaying()) return;
+  if (code === "Tab") {
+    openCraft();
+    return;
+  }
+  if (code === "KeyM") {
+    openMap();
+    return;
+  }
+  if (code === "KeyI") {
+    openInventory();
+    return;
+  }
+  if (code === "Escape") {
+    return;
+  }
+  if (event.repeat) {
+    keys.add(code);
+    return;
+  }
+  if (code === "Space") {
+    if (!game.scare.active) player.jumpQueued = true;
+    return;
+  }
+  if (code === "KeyE") {
+    interact();
+    return;
+  }
+  if (code === "KeyF") {
+    toggleFlashlight();
+    return;
+  }
+  if (code === "KeyL") {
+    toggleLamp();
+    return;
+  }
+  if (code === "KeyQ") {
+    eat();
+    return;
+  }
+  if (code === "KeyH") {
+    heal();
+    return;
+  }
+  if (code === "Digit1") { equip("fists"); return; }
+  if (code === "Digit2") { equip("hatchet"); return; }
+  if (code === "Digit3") { equip("spear"); return; }
+  keys.add(code);
+});
+
+window.addEventListener("keyup", (event) => {
+  keys.delete(event.code);
+});
+
+window.addEventListener("blur", () => {
+  clearKeys();
+  if (isPlaying() && !game.menu && !ui.isDialogueOpen() && document.pointerLockElement !== canvas) {
+    setPaused(true);
+  }
+});
+
+canvas.addEventListener("click", () => {
+  if (isPlaying() && !game.menu && !ui.isDialogueOpen() && document.pointerLockElement !== canvas) {
+    requestLock();
+  }
+});
+
+canvas.addEventListener("mousedown", (event) => {
+  if (event.button !== 0) return;
+  if (!isPlaying()) return;
+  if (document.pointerLockElement !== canvas) {
+    if (!game.menu && !ui.isDialogueOpen()) requestLock();
+    return;
+  }
+  attack();
+});
+
+window.addEventListener("contextmenu", (event) => event.preventDefault());
+
+document.addEventListener("pointerlockchange", () => {
+  const locked = document.pointerLockElement === canvas;
+  document.body.classList.toggle("locked", locked);
+  if (locked) {
+    if (isPlaying() && !game.menu && !ui.isDialogueOpen()) {
+      setPaused(false);
+      if (/^CLICK/.test(game.hintText)) hideHint();
+    }
+  } else if (isPlaying() && !game.menu && !ui.isDialogueOpen()) {
+    setPaused(true);
+    showHint("CLICK TO LOOK · WASD TO MOVE", 9999);
+  }
+});
+document.addEventListener("pointerlockerror", () => {
+  if (isPlaying() && !game.menu && !ui.isDialogueOpen()) {
+    setPaused(true);
+    showHint("CLICK THE SCREEN TO LOOK", 9999);
+  }
+});
+document.addEventListener("mousemove", (event) => {
+  if (document.pointerLockElement !== canvas) return;
+  if (!isPlaying() || game.menu || ui.isDialogueOpen() || game.scare.active) return;
+  const sens = 0.00215;
+  player.yaw -= event.movementX * sens;
+  player.pitch -= event.movementY * sens;
+  player.pitch = clamp(player.pitch, -1.28, 1.28);
+});
+
+function toggleFlashlight() {
+  if (!isPlaying() || game.paused || game.scare.active) return;
+  if (game.stats.battery <= 0) {
+    audio.error();
+    return;
+  }
+  game.flashlightOn = !game.flashlightOn;
+  world.flashlight.visible = game.flashlightOn;
+  world.flashlight.intensity = game.flashlightOn ? 46 : 0;
+  audio.ui();
+}
+
+function toggleLamp() {
+  if (!isPlaying() || game.paused || game.scare.active) return;
+  if (game.stats.lamp <= 0) {
+    audio.error();
+    return;
+  }
+  game.lampOn = !game.lampOn;
+  audio.ignite();
+}
+
+// ---------------------------------------------------------------------------
+// Title interaction, panels, resize, loop
+// ---------------------------------------------------------------------------
+
+const titleEl = document.getElementById("title");
+titleEl.addEventListener("click", (event) => {
+  if (game.state !== "title") return;
+  startGame();
+});
+document.getElementById("respawn").addEventListener("click", respawn);
+document.getElementById("restart").addEventListener("click", () => window.location.reload());
+document.getElementById("start").addEventListener("click", (event) => {
+  event.stopPropagation();
+  startGame();
+});
+
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
+});
+
+// Initial title pose and lighting.
+world.setHour(18.05);
+world.update(0.016, titleFocus);
+camera.position.set(282, 170, 375);
+camera.lookAt(0, 14, -25);
+if (scene.fog) scene.fog.density = 0.0024;
+ui.showHud(false);
+ui.showBootStatus("", false);
+window.__lowtideBooted = true;
+window.__lowtideStart = startGame;
+const readyButton = document.getElementById("start");
+if (readyButton) {
+  readyButton.disabled = false;
+  readyButton.classList.remove("loading", "pressed");
+}
+const readyCta = document.getElementById("title-cta");
+if (readyCta) readyCta.textContent = "CLICK TO WAKE";
+
+let lastFrame = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
+  lastFrame = now;
+  if (game.state === "title" || game.state === "starting") {
+    updateTitle(dt);
+    audio.update(dt);
+  } else {
+    if (canSimulate()) {
+      simulate(dt);
+    } else {
+      if (game.scare.active) updateScare(dt);
+      updateViewSwing(dt);
+      world.update(0, player.pos);
+    }
+    if (game.state === "playing" || game.state === "dead" || game.state === "won") {
+      updateCamera(dt);
+    } else if (game.state === "starting") {
+      updateTitle(dt);
+    }
+    if (canSimulate()) world.update(dt, player.pos);
+    audio.update(dt);
+  }
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------------------
+// Debug API
+// ---------------------------------------------------------------------------
+
+window.__lowtide = {
+  get ready() { return true; },
+  get game() { return game; },
+  get player() { return player; },
+  get world() { return world; },
+  get ui() { return ui; },
+  get audio() { return audio; },
+  get viewGroup() { return viewGroup; },
+  refreshCamera(dt = 0.016) {
+    updateCamera(dt);
+    return { visible: viewGroup.visible, paused: game.paused, menu: game.menu };
+  },
+  perf() {
+    return {
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      points: renderer.info.render.points,
+      lines: renderer.info.render.lines,
+      textures: renderer.info.memory.textures,
+      geometries: renderer.info.memory.geometries,
+      programs: renderer.info.programs?.length ?? 0,
+    };
+  },
+  snapshot() {
+    return {
+      state: game.state,
+      paused: game.paused,
+      menu: game.menu,
+      hour: Number(game.hour.toFixed(2)),
+      day: game.day,
+      stats: { ...game.stats },
+      inventory: { ...game.inventory },
+      equipped: game.equipped,
+      unlocked: { ...game.unlocked },
+      flags: { ...game.flags },
+      kills: game.kills,
+      deaths: game.deaths,
+      nightNumber: game.nightNumber,
+      nightsSurvived: game.nightsSurvived,
+      nightActive: game.nightActive,
+      underground: game.underground,
+      bunker: { ...game.bunker },
+      doorCycle: game.doorCycle,
+      scare: { ...game.scare },
+      parts: game.inventory.parts,
+      crawlers: game.crawlers.filter((c) => !c.dead).length,
+      tenants: game.tenants.length,
+      titan: game.titan ? { x: Number(game.titan.x.toFixed(1)), z: Number(game.titan.z.toFixed(1)) } : null,
+      player: { x: Number(player.pos.x.toFixed(2)), y: Number(player.pos.y.toFixed(2)), z: Number(player.pos.z.toFixed(2)), yaw: player.yaw, pitch: player.pitch },
+      pointerLocked: document.pointerLockElement === canvas,
+    };
+  },
+  worldInfo() {
+    const info = {};
+    for (const [id, lm] of Object.entries(world.landmarks)) {
+      info[id] = {
+        x: lm.x,
+        z: lm.z,
+        y: Number((lm.y ?? world.heightAt(lm.x, lm.z)).toFixed(2)),
+        height: Number(world.heightAt(lm.x, lm.z).toFixed(2)),
+        slope: Number(world.slopeAt(lm.x, lm.z).toFixed(2)),
+        water: world.heightAt(lm.x, lm.z) < 0.12,
+      };
+    }
+    return {
+      landmarks: info,
+      spawn: { x: world.spawn.x, y: world.spawn.y, z: world.spawn.z },
+      pondLevel: Number(world.pond.level.toFixed(2)),
+      bunker: { x: world.bunker.x, z: world.bunker.z, floorY: world.bunker.floorY },
+      cave: { x: world.cave.x, z: world.cave.z, entrance: world.cave.entrance.toArray() },
+      caveMaze: {
+        floorY: world.caveMaze.floorY,
+        bounds: world.caveMaze.bounds,
+        entrances: world.caveMaze.entrances.map((e) => ({ id: e.id, surface: e.surface, maze: e.maze })),
+        pools: world.caveMaze.pools,
+        scares: world.caveMaze.scares.length,
+      },
+      camps: world.campSites.map((c) => ({ id: c.id, x: c.x, z: c.z })),
+      trees: world.trees.length,
+      nodes: world.nodes.length,
+      solids: world.solids.length,
+      campfires: world.campfires.length,
+      hour: world.hour,
+    };
+  },
+  setTime(h) {
+    game.hour = ((h % 24) + 24) % 24;
+    world.setHour(game.hour);
+    ui.setTime(game.hour, game.day, game.nightNumber);
+    refreshObjective();
+    return game.hour;
+  },
+  give(item, n = 1) {
+    if (item === "battery") {
+      game.stats.battery = Math.min(100, game.stats.battery + n);
+    } else {
+      addItem(item, n);
+    }
+    ui.updateVitals(game.stats, game.inventory, game.equipped, game.unlocked);
+    return { ...game.inventory };
+  },
+  craft(id) {
+    craftItem(id);
+    return { ...game.inventory };
+  },
+  buy(id) {
+    buyItem(id);
+    return { ...game.inventory };
+  },
+  equip,
+  toggleLamp,
+  openInventory,
+  teleport(x, z, yaw = null) {
+    if (typeof x === "string") {
+      const p = world.teleportPoint(x);
+      if (!p) return false;
+      const offsets = { wreck: [0, 8], bunker: [0, 9], lighthouse: [0, 7], camp: [0, 0], cave: [0, 16], pond: [0, 15], ruins: [0, 7] };
+      const off = offsets[x] || [0, 6];
+      const tx = p.x + off[0];
+      const tz = p.z + off[1];
+      player.pos.set(tx, world.heightAt(tx, tz), tz);
+      if (yaw != null) player.yaw = yaw;
+      return true;
+    }
+    player.pos.set(x, world.heightAt(x, z), z);
+    if (yaw != null) player.yaw = yaw;
+    return true;
+  },
+  goto(id) {
+    const lm = world.landmarks[id];
+    if (!lm) return false;
+    this.teleport(id);
+    // Face the landmark.
+    const dx = lm.x - player.pos.x;
+    const dz = lm.z - player.pos.z;
+    player.yaw = Math.atan2(-dx, -dz);
+    player.pitch = 0;
+    return true;
+  },
+  interact,
+  attack,
+  jump() {
+    player.jumpQueued = true;
+    return { grounded: player.grounded, y: player.pos.y, swimming: player.swimming };
+  },
+  enterCave,
+  exitCave,
+  get caveMaze() { return world.caveMaze; },
+  setHealth(n) {
+    game.stats.health = clamp(n, 0, 100);
+    if (game.stats.health <= 0) die();
+  },
+  damage(n) { damagePlayer(n); },
+  heal(n = 100) { game.stats.health = clamp(game.stats.health + n, 0, 100); },
+  killMonsters() { clearMonsters(false); clearTitan(); },
+  spawnCrawler(n = 1, brood = false) {
+    for (let i = 0; i < n; i++) {
+      const p = findSpawnAround(player.pos.x, player.pos.z, 10, 20) || { x: player.pos.x + 10, z: player.pos.z + 10 };
+      spawnCrawlerAt(p.x, p.z, { brood, ambush: true });
+    }
+    return game.crawlers.length;
+  },
+  spawnTitan,
+  scare(kind = "crawler") {
+    return triggerScare(kind, { force: true });
+  },
+  siege() {
+    spawnSiegeBrood();
+    return { crawlers: game.crawlers.length, tenants: game.tenants.length, titan: !!game.titan };
+  },
+  cycleDoor() {
+    if (!game.nightActive) return false;
+    world.setBunkerDoorClosed(!world.bunkerDoorClosed());
+    game.doorCycle = world.bunkerDoorClosed() ? 0 : 6;
+    return { closed: world.bunkerDoorClosed(), cycle: game.doorCycle };
+  },
+  spawnTenant,
+  spawnNight() {
+    game.flags.night = false;
+    game.nightActive = false;
+    game.hour = 21.0;
+    world.setHour(game.hour);
+    updateNightTransitions();
+    return this.snapshot();
+  },
+  setBunker(values = {}) {
+    Object.assign(game.bunker, values);
+    refreshBunkerCard();
+    if (game.menu === "bunker") ui.openBunker(uiState());
+    return { ...game.bunker };
+  },
+  damageBunker(door = 10, air = 3) {
+    game.bunker.door = Math.max(0, game.bunker.door - door);
+    game.bunker.air = Math.max(0, game.bunker.air - air);
+    if (game.bunker.door <= 0) bunkerBreach();
+    refreshBunkerCard();
+    return { ...game.bunker };
+  },
+  win: winGame,
+  die() { game.stats.health = 0; die(); },
+  step(seconds = 1) {
+    const steps = Math.ceil(seconds / 0.1);
+    for (let i = 0; i < steps; i++) {
+      simulate(Math.min(0.1, seconds - i * 0.1));
+      world.update(Math.min(0.1, seconds - i * 0.1), player.pos);
+    }
+    ui.updateVitals(game.stats, game.inventory, game.equipped, game.unlocked);
+    ui.setTime(game.hour, game.day, game.nightNumber);
+    updatePrompt();
+    return this.snapshot();
+  },
+  closePanels() {
+    ui.closeAllPanels();
+    game.menu = null;
+    document.body.classList.remove("menu-open");
+    setPaused(false);
+    attemptResume();
+  },
+  muteTitleForTest() {
+    return true;
+  },
+};
+
+ui.showBootStatus("", false);
+requestAnimationFrame(frame);

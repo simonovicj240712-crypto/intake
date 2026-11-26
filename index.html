@@ -3,12 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#040606" />
-  <meta name="build" content="0.9.4" />
+  <meta name="theme-color" content="#050807" />
+  <meta name="build" content="2.3.7" />
+  <meta name="description" content="LOWTIDE is a dark open-island survival game. Hold a fortified bunker community through three nights of siege, scavenge abandoned camps, and brave the monster-haunted sinkhole for parts." />
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
-  <title>INTAKE</title>
+  <title>LOWTIDE</title>
   <link rel="stylesheet" href="css/style.css?v=34" />
   <script type="importmap">
     {
@@ -18,183 +19,374 @@
     }
   </script>
   <script>
-    window.__intakeBooted = false;
-    window.__intakeStart = null;
-    window.__intakeBootStatus = function (text) {
+    window.__lowtideBooted = false;
+    window.__lowtideStart = null;
+    window.__lowtideBootStatus = function (text) {
       var el = document.getElementById("boot-status");
       if (el) el.textContent = text;
       var btn = document.getElementById("start");
       if (btn) btn.classList.toggle("error", /FAIL|ERROR/i.test(text));
     };
-    window.__intakeQueuedStart = false;
-    window.__intakeQueueStart = function () {
-      if (window.__intakeStart) {
-        window.__intakeQueuedStart = false;
-        window.__intakeStart();
-        return;
-      }
-      window.__intakeQueuedStart = true;
-      window.__intakeBootStatus && window.__intakeBootStatus("LOADING ENGINE…");
-      var queuedBtn = document.getElementById("start");
-      if (queuedBtn) queuedBtn.classList.add("pressed");
-      var tries = 0;
-      var timer = setInterval(function () {
-        if (window.__intakeStart) {
-          clearInterval(timer);
-          window.__intakeQueuedStart = false;
-          window.__intakeStart();
-        } else if (++tries > 150) {
-          clearInterval(timer);
-          if (queuedBtn) queuedBtn.classList.remove("pressed");
-          window.__intakeBootStatus && window.__intakeBootStatus("ENGINE ERROR: START TIMED OUT");
-        }
-      }, 100);
+    window.__lowtideQueuedStart = false;
+    window.__lowtideQueueStart = function () {
+      // Only start from a fresh click. Auto-starting from a timer loses the
+      // browser gesture needed for pointer lock.
+      if (window.__lowtideStart) window.__lowtideStart();
     };
-    document.addEventListener("click", function () {
-      if (!window.__intakeStart) window.__intakeQueueStart();
-    }, true);
-    document.addEventListener("keydown", function (event) {
-      if (!window.__intakeStart && (event.code === "Enter" || event.code === "Space")) {
-        window.__intakeQueueStart();
-      }
-    }, true);
     window.addEventListener("error", function (event) {
-      if (window.__intakeBooted) return;
-      window.__intakeBootStatus("ENGINE ERROR: " + (event && event.message ? event.message : "unknown"));
+      if (window.__lowtideBooted) return;
+      var text = "ENGINE ERROR: " + (event && event.message ? event.message : "unknown");
+      window.__lowtideBootStatus && window.__lowtideBootStatus(text);
+      var cta = document.getElementById("title-cta");
+      if (cta) cta.textContent = "ENGINE ERROR — REFRESH";
     });
     window.addEventListener("load", function () {
       setTimeout(function () {
-        if (!window.__intakeBooted) {
-          window.__intakeBootStatus("ENGINE DID NOT LOAD. HARD-REFRESH OR USE THE LIVE LINK.");
+        if (!window.__lowtideBooted) {
+          window.__lowtideBootStatus("ENGINE DID NOT LOAD. HARD-REFRESH THE PAGE.");
+          var cta = document.getElementById("title-cta");
+          if (cta) cta.textContent = "ENGINE DID NOT LOAD — REFRESH";
         }
-      }, 4500);
+      }, 5000);
     });
   </script>
 </head>
 <body>
+  <svg class="svg-defs" aria-hidden="true">
+    <defs>
+      <symbol id="icon-heart" viewBox="0 0 64 64"><path d="M32 55S8 41.6 8 24.6A12.4 12.4 0 0 1 32 17a12.4 12.4 0 0 1 24 7.6C56 41.6 32 55 32 55z"/></symbol>
+      <symbol id="icon-food" viewBox="0 0 64 64"><path d="M20 8v20M12 8v12a8 8 0 0 0 16 0V8M20 28v28M44 8c-7 4-9 13-9 21 0 4 3 6 9 6v21M44 8v48"/></symbol>
+      <symbol id="icon-water" viewBox="0 0 64 64"><path d="M32 5S14 27 14 39a18 18 0 0 0 36 0C50 27 32 5 32 5z"/></symbol>
+      <symbol id="icon-warmth" viewBox="0 0 64 64"><path d="M32 56c-12 0-20-8-20-19 0-9 5-16 9-22 1 8 5 11 9 13-1-10 2-19 8-24 1 12 14 19 14 33 0 11-8 19-20 19z"/></symbol>
+      <symbol id="icon-stamina" viewBox="0 0 64 64"><path d="M38 4L14 36h15l-4 24 24-34H35z"/></symbol>
+      <symbol id="icon-battery" viewBox="0 0 64 64"><rect x="8" y="20" width="44" height="24" rx="3"/><path d="M52 27h4v10h-4M16 26h26v12H16z"/></symbol>
+      <symbol id="icon-lamp" viewBox="0 0 64 64"><path d="M22 9h20M26 9v7M38 9v7M19 22h26v24H19zM23 22v-6h18v6M27 29h10M25 52h14M32 46v6M24 37h16"/></symbol>
+      <symbol id="icon-bag" viewBox="0 0 64 64"><path d="M18 24h28l4 30H14zM23 24V15a9 9 0 0 1 18 0v9M24 34h16"/></symbol>
+      <symbol id="icon-wood" viewBox="0 0 64 64"><path d="M9 46l30-32 16 16-30 32zM14 41l16 16M25 30l16 16M36 19l16 16"/></symbol>
+      <symbol id="icon-stone" viewBox="0 0 64 64"><path d="M12 38l10-24 25-5 9 25-14 22-22-3zM22 14l14 20 20-3M36 34l8 22"/></symbol>
+      <symbol id="icon-fiber" viewBox="0 0 64 64"><path d="M32 58V18M32 36c-10 0-16-8-16-16 10 0 16 8 16 16zM32 28c10 0 18-7 18-17-10 0-18 7-18 17zM32 48c-8 0-14-5-14-13M32 42c9 0 15-5 15-14"/></symbol>
+      <symbol id="icon-berry" viewBox="0 0 64 64"><circle cx="24" cy="38" r="12"/><circle cx="42" cy="34" r="11"/><circle cx="34" cy="49" r="10"/><path d="M32 23c0-8 5-14 14-16M32 23c-2-5-7-8-13-9"/></symbol>
+      <symbol id="icon-meat" viewBox="0 0 64 64"><path d="M43 9c10 0 16 8 12 17-3 7-11 9-16 16-5 8-17 10-24 3-7-8-2-19 6-23 8-4 12-13 22-13z"/><circle cx="46" cy="22" r="3"/><path d="M14 50l-6 6M20 53l-4 4"/></symbol>
+      <symbol id="icon-cooked" viewBox="0 0 64 64"><path d="M14 28h36v8c0 11-8 19-18 19s-18-8-18-19zM22 20c0-5 4-6 4-11M32 20c0-5 4-6 4-11M42 20c0-5 4-6 4-11M10 58h44"/></symbol>
+      <symbol id="icon-scrap" viewBox="0 0 64 64"><path d="M12 42l14-28 10 17 6-9 12 20M8 42h48l-5 12H13zM26 14l5 17M42 22l6 20"/></symbol>
+      <symbol id="icon-parts" viewBox="0 0 64 64"><circle cx="32" cy="32" r="10"/><path d="M32 4v10M32 50v10M4 32h10M50 32h10M12 12l7 7M45 45l7 7M52 12l-7 7M19 45l-7 7"/><circle cx="32" cy="32" r="20"/></symbol>
+      <symbol id="icon-fuse" viewBox="0 0 64 64"><rect x="22" y="16" width="20" height="32" rx="3"/><path d="M26 16v-6h12v6M26 48v7h12v-7M32 24v16M27 30h10"/></symbol>
+      <symbol id="icon-medkit" viewBox="0 0 64 64"><rect x="8" y="16" width="48" height="34" rx="4"/><path d="M24 16v-5h16v5M27 28h10M32 23v10"/></symbol>
+      <symbol id="icon-bandage" viewBox="0 0 64 64"><rect x="7" y="22" width="50" height="20" rx="10" transform="rotate(-30 32 32)"/><path d="M24 25l15 15M31 20l15 15"/></symbol>
+      <symbol id="icon-hatchet" viewBox="0 0 64 64"><path d="M24 8l5 45M27 15l21-5c7 8 7 17 0 22l-18 4"/></symbol>
+      <symbol id="icon-spear" viewBox="0 0 64 64"><path d="M12 54L48 12M40 7l15 1-1 15M22 44l8 8"/></symbol>
+      <symbol id="icon-fist" viewBox="0 0 64 64"><path d="M18 30V16a5 5 0 0 1 10 0v12M28 28V12a5 5 0 0 1 10 0v16M38 28V18a5 5 0 0 1 10 0v18M48 30v-4a5 5 0 0 1 10 0v14c0 10-8 18-18 18H30c-9 0-14-5-17-12l-6-14a5 5 0 0 1 9-4l6 10"/></symbol>
+      <symbol id="icon-craft" viewBox="0 0 64 64"><path d="M38 6a18 18 0 0 0-16 27L7 48l9 9 15-15A18 18 0 0 0 58 26l-9 4-7-4-4-7z"/></symbol>
+      <symbol id="icon-close" viewBox="0 0 64 64"><path d="M14 14l36 36M50 14L14 50"/></symbol>
+      <symbol id="icon-play" viewBox="0 0 64 64"><path d="M23 11l31 21-31 21z"/></symbol>
+      <symbol id="icon-retry" viewBox="0 0 64 64"><path d="M17 25a20 20 0 1 1-1 18M17 9v18H3"/></symbol>
+      <symbol id="icon-map" viewBox="0 0 64 64"><path d="M8 14l16-6 16 6 16-6v42l-16 6-16-6-16 6zM24 8v42M40 14v42"/></symbol>
+      <symbol id="icon-light" viewBox="0 0 64 64"><path d="M26 46h12M28 54h8M24 34l-9-22 17 12 17-12-9 22c4 4 6 9 6 14H18c0-5 2-10 6-14z"/><path d="M32 34v12"/></symbol>
+      <symbol id="icon-camp" viewBox="0 0 64 64"><path d="M6 50h52L32 12zM32 26v24M20 50l12-13 12 13"/></symbol>
+      <symbol id="icon-trade" viewBox="0 0 64 64"><circle cx="32" cy="32" r="22"/><path d="M32 18v28M25 25h11a6 6 0 0 1 0 12H25"/></symbol>
+      <symbol id="icon-bunker" viewBox="0 0 64 64"><path d="M8 28l12-16h34v22H8zM16 34v22h32V34M26 56V41h12v15M12 34h40"/></symbol>
+      <symbol id="icon-ruins" viewBox="0 0 64 64"><path d="M8 56V30l10-12 10 12v26M36 56V20l10-10 10 10v36M20 30h6M46 26h8M4 56h56"/></symbol>
+      <symbol id="icon-wreck" viewBox="0 0 64 64"><path d="M6 34l18-9 28 5 6 9-16 9-20-2zM24 25l6-13 16 18M44 31l8-8"/></symbol>
+      <symbol id="icon-skull" viewBox="0 0 64 64"><path d="M32 5C18 5 9 15 9 28c0 9 4 14 9 18v10h9v-8h10v8h9V46c5-4 9-9 9-18C55 15 46 5 32 5z"/><circle cx="23" cy="29" r="5"/><circle cx="41" cy="29" r="5"/><path d="M32 34l-4 8h8z"/></symbol>
+      <symbol id="icon-sun" viewBox="0 0 64 64"><circle cx="32" cy="32" r="13"/><path d="M32 4v8M32 52v8M4 32h8M52 32h8M12 12l6 6M46 46l6 6M52 12l-6 6M18 46l-6 6"/></symbol>
+      <symbol id="icon-moon" viewBox="0 0 64 64"><path d="M44 6a24 24 0 1 0 14 39A21 21 0 0 1 44 6z"/></symbol>
+      <symbol id="icon-square" viewBox="0 0 64 64"><rect x="10" y="10" width="44" height="44" rx="3"/></symbol>
+      <symbol id="icon-arrow" viewBox="0 0 64 64"><path d="M12 32h40M36 16l16 16-16 16"/></symbol>
+    </defs>
+  </svg>
+
   <div id="app">
     <canvas id="c"></canvas>
   </div>
 
   <div id="ui">
     <div id="vignette"></div>
+    <div id="dread"></div>
     <div id="grain"></div>
-    <div id="crosshair"></div>
+    <div id="hurt"></div>
+    <div id="flash"></div>
+    <div id="scare-overlay" aria-hidden="true"><div class="scare-scanlines"></div></div>
+    <div id="jumpscare" aria-hidden="true">
+      <div class="jumpscare-face">
+        <svg viewBox="0 0 240 160" aria-hidden="true">
+          <path d="M32 84c22-48 66-66 88-66s66 18 88 66c-22 48-66 62-88 62S54 132 32 84z"/>
+          <ellipse cx="84" cy="82" rx="16" ry="25" class="eye"/>
+          <ellipse cx="156" cy="82" rx="16" ry="25" class="eye"/>
+          <path d="M88 118l12 20 12-20 12 20 12-20 12 20 12-20" class="teeth"/>
+        </svg>
+      </div>
+    </div>
+    <div id="brood-jumpscare" aria-hidden="true">
+      <div class="brood-face">
+        <svg viewBox="0 0 260 210" aria-hidden="true">
+          <g class="antlers" fill="none">
+            <path d="M100 62C80 40 66 22 38 8M74 32C54 24 44 12 28 4M160 62C180 40 194 22 222 8M186 32C206 24 216 12 232 4M100 62C88 32 76 18 58 10M160 62C172 32 184 18 202 10"/>
+            <path d="M62 42C52 34 44 30 30 28M198 42C208 34 216 30 230 28M76 34C84 42 86 50 84 58M184 34C176 42 174 50 176 58"/>
+          </g>
+          <path class="skull" d="M130 40C102 40 84 58 80 88c-3 28 18 56 50 60 32-4 53-32 50-60-4-30-22-48-50-48z"/>
+          <path class="maw" d="M103 100c6 58 48 58 54 0-8 16-46 16-54 0z"/>
+          <path class="teeth" d="M108 106l6 13 7-13 6 15 7-15 6 13 7-13 6 14 7-14 6 13 7-13"/>
+          <ellipse class="eye" cx="111" cy="78" rx="7" ry="11"/>
+          <ellipse class="eye" cx="149" cy="78" rx="7" ry="11"/>
+          <ellipse class="eye small" cx="98" cy="85" rx="3.4" ry="5"/>
+          <ellipse class="eye small" cx="162" cy="85" rx="3.4" ry="5"/>
+          <ellipse class="eye tiny" cx="120" cy="91" rx="2.2" ry="3.2"/>
+          <ellipse class="eye tiny" cx="140" cy="91" rx="2.2" ry="3.2"/>
+          <path class="nasal" d="M126 88l4 7 4-7z"/>
+        </svg>
+      </div>
+    </div>
 
-    <div id="chapter" aria-hidden="true">
+    <div id="hud" class="is-hidden">
+      <div id="objective" class="is-hidden">
+        <div id="bunker-card"></div>
+      </div>
+      <div id="tasks" class="is-hidden"></div>
+
+      <div id="top-center">
+        <canvas id="compass-canvas" width="420" height="42" aria-hidden="true"></canvas>
+        <div id="clock">
+          <svg id="clock-icon" class="hud-icon"><use href="#icon-sun"></use></svg>
+          <span id="clock-time">07:30</span>
+          <span id="clock-day">DAY 1</span>
+        </div>
+      </div>
+
+      <div id="vitals">
+        <div class="vital" data-vital="health">
+          <svg class="hud-icon"><use href="#icon-heart"></use></svg>
+          <div class="vital-bar"><i id="bar-health"></i></div>
+          <span id="val-health" class="vital-num">100</span>
+        </div>
+        <div class="vital" data-vital="hunger">
+          <svg class="hud-icon"><use href="#icon-food"></use></svg>
+          <div class="vital-bar"><i id="bar-hunger"></i></div>
+          <span id="val-hunger" class="vital-num">80</span>
+        </div>
+        <div class="vital" data-vital="thirst">
+          <svg class="hud-icon"><use href="#icon-water"></use></svg>
+          <div class="vital-bar"><i id="bar-thirst"></i></div>
+          <span id="val-thirst" class="vital-num">80</span>
+        </div>
+        <div class="vital" data-vital="warmth">
+          <svg class="hud-icon"><use href="#icon-warmth"></use></svg>
+          <div class="vital-bar"><i id="bar-warmth"></i></div>
+          <span id="val-warmth" class="vital-num">100</span>
+        </div>
+        <div class="vital" data-vital="stamina">
+          <svg class="hud-icon"><use href="#icon-stamina"></use></svg>
+          <div class="vital-bar"><i id="bar-stamina"></i></div>
+          <span id="val-stamina" class="vital-num">100</span>
+        </div>
+      </div>
+
+      <div id="inventory"></div>
+
+      <div id="equipment">
+        <div id="weapon-slots">
+          <div class="weapon-slot equipped" data-slot="fists" title="Fists">
+            <svg class="hud-icon"><use href="#icon-fist"></use></svg><span class="slot-key">1</span>
+          </div>
+          <div class="weapon-slot" data-slot="hatchet" title="Stone hatchet">
+            <svg class="hud-icon"><use href="#icon-hatchet"></use></svg><span class="slot-key">2</span>
+          </div>
+          <div class="weapon-slot" data-slot="spear" title="Stone spear">
+            <svg class="hud-icon"><use href="#icon-spear"></use></svg><span class="slot-key">3</span>
+          </div>
+        </div>
+        <div id="equipment-bars">
+          <div class="equip-row battery-row">
+            <svg class="hud-icon"><use href="#icon-battery"></use></svg>
+            <div class="mini-bar"><i id="bar-battery"></i></div>
+            <span id="val-battery">100</span>
+            <kbd>F</kbd>
+          </div>
+          <div class="equip-row lamp-row">
+            <svg class="hud-icon"><use href="#icon-lamp"></use></svg>
+            <div class="mini-bar"><i id="bar-lamp"></i></div>
+            <span id="val-lamp">100</span>
+            <kbd>L</kbd>
+          </div>
+          <div class="equip-row">
+            <svg class="hud-icon"><use href="#icon-medkit"></use></svg>
+            <span id="val-medkit">1</span>
+            <span class="equip-sep">+</span>
+            <svg class="hud-icon"><use href="#icon-bandage"></use></svg>
+            <span id="val-bandage">0</span>
+            <kbd>H</kbd>
+          </div>
+        </div>
+      </div>
+
+      <div id="hud-actions">
+        <button id="hud-craft" class="hud-action" type="button" aria-label="Crafting">
+          <svg class="hud-icon" aria-hidden="true"><use href="#icon-craft"></use></svg><kbd>TAB</kbd>
+        </button>
+        <button id="hud-bag" class="hud-action" type="button" aria-label="Inventory">
+          <svg class="hud-icon" aria-hidden="true"><use href="#icon-bag"></use></svg><kbd>I</kbd>
+        </button>
+      </div>
+      <div id="prompt" class="is-hidden">
+        <svg id="prompt-icon" class="hud-icon" aria-hidden="true"><use id="prompt-icon-use" href="#icon-fist"></use></svg>
+        <kbd id="prompt-key">E</kbd><span id="prompt-text"></span>
+      </div>
+      <div id="hint" class="is-hidden"></div>
+      <div id="toasts"></div>
+      <div id="subtitle" class="is-hidden"></div>
+      <div id="crosshair"></div>
+      <div id="hitmarker"></div>
+    </div>
+
+    <div id="chapter" class="is-hidden">
       <p id="chapter-kicker"></p>
       <h1 id="chapter-title"></h1>
       <p id="chapter-sub"></p>
     </div>
 
-    <div id="look-hint" aria-hidden="true"></div>
-    <div id="vision-skip" aria-hidden="true">
-      <svg viewBox="0 0 44 20" aria-hidden="true"><path d="M4 3l12 7-12 7zM22 3l12 7-12 7z"/></svg>
-    </div>
-
-    <div id="hud" aria-hidden="true">
-      <div id="hud-vitals">
-        <svg class="hud-icon heart" viewBox="0 0 64 64"><path d="M32 55S8 41.6 8 24.6A12.4 12.4 0 0 1 32 17a12.4 12.4 0 0 1 24 7.6C56 41.6 32 55 32 55z"/></svg>
-        <div class="hud-bar"><div id="hud-health-bar"></div></div>
-        <span id="hud-health" class="hud-num">100</span>
-        <div class="hud-chip med">
-          <svg class="hud-icon" viewBox="0 0 64 64"><path d="M25 8h14v17h17v14H39v17H25V39H8V25h17z"/></svg>
-          <span id="hud-medkits">1</span>
-        </div>
-      </div>
-      <div id="hud-mgr">
-        <div class="hud-chip coin">
-          <svg class="hud-icon" viewBox="0 0 64 64"><circle cx="32" cy="32" r="23"/><circle cx="32" cy="32" r="14" class="ring"/></svg>
-          <span id="hud-mgr-num">0</span>
-        </div>
-        <div class="hud-chip page">
-          <svg class="hud-icon" viewBox="0 0 64 64"><path d="M14 6h26l10 10v42H14z"/><path d="M40 6v12h10M22 28h20M22 37h20M22 46h14" class="ring"/></svg>
-          <span id="hud-logs">0</span>
-        </div>
-      </div>
-      <div id="hud-weapon">
-        <svg class="hud-icon bullet" viewBox="0 0 64 64"><path d="M22 6h20v10l6 18v4H38v20h-6V38H16v-4l6-18z"/></svg>
-        <div id="hud-ammo"><span id="hud-ammo-num">8</span><span id="hud-reserve">/ 16</span></div>
-        <div id="hud-weapon-name" class="sr-only"></div>
-      </div>
-    </div>
-
-    <div id="vision" aria-hidden="true">
-      <div id="vision-inner">
-        <p id="vision-kicker" class="sr-only"></p>
-        <div id="vision-text" class="sr-only"></div>
-        <div id="vision-silhouette"></div>
-      </div>
-    </div>
-
-    <div id="shop">
-      <div id="shop-panel">
-        <div class="shop-head">
-          <div class="shop-avatar" aria-hidden="true">
-            <svg viewBox="0 0 64 64"><path d="M32 9a13 13 0 1 1 0 26 13 13 0 0 1 0-26zM9 58c1-13 10-20 23-20s22 7 23 20z"/></svg>
+    <div id="craft" class="panel-screen" hidden>
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <p class="kicker">SURVIVAL</p>
+            <h2>MAKE CAMP</h2>
           </div>
-          <div id="shop-mgr">
-            <svg class="hud-icon" viewBox="0 0 64 64"><circle cx="32" cy="32" r="23"/><circle cx="32" cy="32" r="14" class="ring"/></svg>
-            <span id="shop-mgr-num">0</span>
-          </div>
-          <button id="shop-close" class="icon-button" type="button" aria-label="Close shop">
-            <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 14l36 36M50 14L14 50"/></svg>
+          <button class="icon-button" data-close="craft" aria-label="Close crafting">
+            <svg viewBox="0 0 64 64"><use href="#icon-close"></use></svg>
           </button>
         </div>
-        <div id="shop-items"></div>
+        <div id="craft-resources" class="resource-row"></div>
+        <div id="craft-list" class="recipe-grid"></div>
+        <p class="panel-foot"><kbd>TAB</kbd> OR <kbd>ESC</kbd> TO CLOSE · TIME IS PAUSED</p>
       </div>
     </div>
 
-    <div id="hurt"></div>
-
-    <div id="subtitle"></div>
-    <div id="prompt" aria-hidden="true"></div>
-
-    <div id="dialogue">
-      <div id="dialogue-speaker"></div>
-      <div id="dialogue-text"></div>
-      <div id="dialogue-hint" aria-hidden="true">
-        <svg viewBox="0 0 26 18"><path d="M3 3l10 10L23 3"/></svg>
+    <div id="shop" class="panel-screen" hidden>
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <p class="kicker">VERA'S STALL</p>
+            <h2>WHAT'S LEFT IN THE STORES</h2>
+          </div>
+          <div class="shop-head-right">
+            <div class="scrap-pill"><svg class="hud-icon"><use href="#icon-scrap"></use></svg><span id="shop-scrap">0</span></div>
+            <button class="icon-button" data-close="shop" aria-label="Close shop">
+              <svg viewBox="0 0 64 64"><use href="#icon-close"></use></svg>
+            </button>
+          </div>
+        </div>
+        <p id="shop-line" class="panel-line">"No credit. The sea doesn't take promises."</p>
+        <div id="shop-list" class="shop-grid"></div>
+        <p class="panel-foot"><kbd>ESC</kbd> TO CLOSE · SCRAP IS YOUR ONLY COIN</p>
       </div>
     </div>
 
-    <div id="jumpscare">
-      <div class="js-eye" aria-hidden="true">
-        <svg viewBox="0 0 120 70"><path d="M4 35C22 8 40 2 60 2s38 6 56 33c-18 27-36 33-56 33S22 62 4 35z"/><circle cx="60" cy="35" r="17"/></svg>
+    <div id="bunker" class="panel-screen" hidden>
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <p class="kicker">THE SHELTER</p>
+            <h2>HOLD THE LINE</h2>
+          </div>
+          <button class="icon-button" data-close="bunker" aria-label="Close bunker panel">
+            <svg viewBox="0 0 64 64"><use href="#icon-close"></use></svg>
+          </button>
+        </div>
+        <p id="bunker-night" class="panel-line">NIGHT 1 OF 3</p>
+        <div id="bunker-status" class="bunker-status"></div>
+        <div id="bunker-resources" class="resource-row"></div>
+        <div id="bunker-actions" class="recipe-grid"></div>
+        <p class="panel-foot"><kbd>ESC</kbd> TO CLOSE · REPAIRS KEEP THE COMMUNITY ALIVE</p>
       </div>
-      <div class="js-bar"><div id="jumpscare-bar"></div></div>
     </div>
 
-    <div id="death">
-      <div class="over-icon" aria-hidden="true">
-        <svg viewBox="0 0 64 64"><path d="M32 5C18 5 9 15 9 28c0 9 4 14 9 18v8h9v-7h10v7h9v-8c5-4 9-9 9-18C55 15 46 5 32 5z"/><circle cx="23" cy="29" r="5" class="cut"/><circle cx="41" cy="29" r="5" class="cut"/><path d="M32 34l-4 8h8z" class="cut"/></svg>
+    <div id="bag" class="panel-screen" hidden>
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <p class="kicker">THE PACK</p>
+            <h2>INVENTORY</h2>
+          </div>
+          <button class="icon-button" data-close="bag" aria-label="Close inventory">
+            <svg viewBox="0 0 64 64"><use href="#icon-close"></use></svg>
+          </button>
+        </div>
+        <div id="bag-grid" class="bag-grid"></div>
+        <div id="bag-gear" class="bag-gear"></div>
+        <p class="panel-foot">I OR ESC TO CLOSE · TAB TO CRAFT</p>
       </div>
-      <button id="retry" class="icon-button big" type="button" aria-label="Try again">
-        <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M17 25a20 20 0 1 1-1 18"/><path d="M17 9v18H3"/></svg>
-      </button>
     </div>
 
-    <div id="end">
-      <div class="over-icon nest" aria-hidden="true">
-        <svg viewBox="0 0 64 64"><path d="M32 7c13 0 23 9 23 21 0 15-10 29-23 29S9 43 9 28C9 16 19 7 32 7z"/><path d="M32 18c7 0 12 5 12 12 0 9-5 17-12 17s-12-8-12-17c0-7 5-12 12-12z" class="ring"/><path d="M32 28v14M25 32h14" class="ring"/></svg>
+    <div id="map" class="panel-screen" hidden>
+      <div class="panel map-panel">
+        <div class="panel-head">
+          <div>
+            <p class="kicker">THE ISLAND</p>
+            <h2>LOWTIDE</h2>
+          </div>
+          <button class="icon-button" data-close="map" aria-label="Close map">
+            <svg viewBox="0 0 64 64"><use href="#icon-close"></use></svg>
+          </button>
+        </div>
+        <canvas id="map-canvas" width="980" height="620"></canvas>
+        <div id="map-legend" class="map-legend"></div>
+        <p class="panel-foot"><kbd>M</kbd> OR <kbd>ESC</kbd> TO CLOSE</p>
       </div>
-      <button id="restart" class="icon-button big" type="button" aria-label="Play again">
-        <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M17 25a20 20 0 1 1-1 18"/><path d="M17 9v18H3"/></svg>
-      </button>
+    </div>
+
+    <div id="dialogue" hidden>
+      <div id="dialogue-card">
+        <div id="dialogue-speaker">TOKAR</div>
+        <div id="dialogue-text"></div>
+        <div id="dialogue-hint">CLICK / ENTER <svg viewBox="0 0 26 18"><path d="M3 3l10 10L23 3"/></svg></div>
+      </div>
+    </div>
+
+    <div id="death" class="screen" hidden>
+      <div class="screen-inner">
+        <div class="screen-icon"><svg viewBox="0 0 64 64"><use href="#icon-skull"></use></svg></div>
+        <p class="kicker">THE DARK TOOK YOU</p>
+        <h1>THE ISLAND<br />KEEPS YOU</h1>
+        <p id="death-stats" class="screen-sub"></p>
+        <button id="respawn" class="text-button">WAKE IN THE BUNKER <svg viewBox="0 0 64 64"><use href="#icon-arrow"></use></svg></button>
+      </div>
+    </div>
+
+    <div id="win" class="screen" hidden>
+      <div class="screen-inner">
+        <div class="screen-icon light"><svg viewBox="0 0 64 64"><use href="#icon-light"></use></svg></div>
+        <p class="kicker">THREE NIGHTS SURVIVED</p>
+        <h1>THE BUNKER<br />HOLDS</h1>
+        <p id="win-stats" class="screen-sub"></p>
+        <button id="restart" class="text-button">PLAY AGAIN <svg viewBox="0 0 64 64"><use href="#icon-retry"></use></svg></button>
+      </div>
     </div>
 
     <div id="title">
+      <div id="title-fade"></div>
       <div class="title-inner">
-        <h1>INTAKE</h1>
-        <button id="start" class="play-button" type="button" aria-label="Play" onclick="window.__intakeQueueStart && window.__intakeQueueStart()">
-          <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M23 11l31 21-31 21z"/></svg>
+        <p class="title-kicker">A BUNKER SURVIVAL IN THE INTAKE UNIVERSE</p>
+        <h1>LOWTIDE</h1>
+        <p class="title-sub">THREE NIGHTS. ONE DOOR.</p>
+        <button id="start" class="play-button loading" type="button" aria-label="Play" disabled onclick="window.__lowtideQueueStart && window.__lowtideQueueStart()">
+          <svg viewBox="0 0 64 64"><use href="#icon-play"></use></svg>
         </button>
-        <p id="boot-status" class="sr-only" role="status"></p>
+        <p id="title-cta" class="title-cta">LOADING THE ISLAND…</p>
+        <div class="title-controls">
+          <span><kbd>WASD</kbd> MOVE</span>
+          <span><kbd>MOUSE</kbd> LOOK</span>
+          <span><kbd>SPACE</kbd> JUMP</span>
+          <span><kbd>E</kbd> INTERACT</span>
+          <span><kbd>LMB</kbd> STRIKE</span>
+          <span><kbd>TAB</kbd> CRAFT</span>
+          <span><kbd>M</kbd> MAP</span>
+          <span><kbd>F</kbd> LIGHT</span>
+          <span><kbd>Q</kbd> EAT</span>
+        </div>
+        <p id="boot-status" role="status"></p>
       </div>
     </div>
 
     <div id="fade"></div>
-    <div id="flash"></div>
   </div>
 
   <script type="module" src="src/main.js?v=34"></script>

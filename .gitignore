@@ -5,3 +5,6 @@ node_modules/
 dist/
 .vscode/
 *.tmp
+
+# Local-only preserved build; not part of the shipped game.
+archive/
