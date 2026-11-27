@@ -74,7 +74,10 @@ Survive three nights and the community sees another morning.
 - **Campfires** still provide warmth, cooking, light, and a safe ring from
   Crawlers while you are out in the field. They will not save you from the
   Broodmother.
-- **Crafting** — stone hatchet, stone spear, fiber bandages, and campfires.
+- **Crafting** — stone hatchet, stone spear, fiber bandages, campfires, and spike
+  traps. Traps are placed in front of you and kill a Crawler in one bad step.
+- **Fishing** — fish from the pond jetty for raw meat. A spear improves your
+  chance; cook the catch at a fire.
 - **Gathering** — driftwood, stone, dry grass, berries, scrap, machine parts,
   and fresh water from the pond.
 - **Hunting** — rabbits and shore crabs can be killed for meat and cooked at a

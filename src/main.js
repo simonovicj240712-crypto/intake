@@ -1,8 +1,8 @@
 import * as THREE from "three";
-import { createWorld } from "./world.js?v=35";
-import { UI, RECIPES, SHOP_ITEMS, BUNKER_ACTIONS } from "./ui.js?v=35";
-import { AudioEngine } from "./audio.js?v=35";
-import { makeCrawler, makeTenant, makeHatchet, makeSpear, makeBroodmother, makeScareHead, toonMat } from "./models.js?v=35";
+import { createWorld } from "./world.js?v=38";
+import { UI, RECIPES, SHOP_ITEMS, BUNKER_ACTIONS } from "./ui.js?v=38";
+import { AudioEngine } from "./audio.js?v=38";
+import { makeCrawler, makeTenant, makeHatchet, makeSpear, makeBroodmother, makeScareHead, makeSpikeTrap, toonMat } from "./models.js?v=38";
 
 // ---------------------------------------------------------------------------
 // Renderer
@@ -137,6 +137,8 @@ const game = {
   repairs: 0,
   crawlers: [],
   tenants: [],
+  traps: [],
+  fishReadyAt: 0,
   effects: [],
   kills: 0,
   deaths: 0,
@@ -534,6 +536,9 @@ function updateTasks() {
     if (game.bunker.air < 45) tasks.push({ icon: "fuse", text: "CLEAR THE AIR VENT" });
     if (game.bunker.power < 55) tasks.push({ icon: "battery", text: "REFUEL THE GENERATOR" });
     if (game.bunker.supplies < 50) tasks.push({ icon: "food", text: "STOCK THE LARDER" });
+    if (game.discovered.has("pond") && (game.inventory.cookedMeat || 0) + (game.inventory.rawMeat || 0) < 2) {
+      tasks.push({ icon: "meat", text: "FISH AT THE POND" });
+    }
     if (tasks.length < 3) tasks.push({ icon: "parts", text: "FIND MACHINE PARTS" });
   }
   if (!tasks.length) tasks.push({ icon: "moon", text: "SURVIVE THE NIGHT" });
@@ -617,6 +622,7 @@ function resetRun() {
   game.lastAudioEnv = 0;
   game.lastDiscovery = 0;
   game.deathReason = "";
+  game.fishReadyAt = 0;
   game._doorWarn = 0;
   game._airWarnCue = 0;
   game._powerWarnCue = 0;
@@ -624,6 +630,7 @@ function resetRun() {
   game._airWarn = 0;
   clearMonsters(false);
   clearTenants(false);
+  clearTraps();
   clearTitan();
   for (const e of game.effects) scene.remove(e);
   game.effects = [];
@@ -996,6 +1003,10 @@ function interact() {
     useCampfire(item.fire);
     return;
   }
+  if (item.kind === "fishing") {
+    fishPond();
+    return;
+  }
   if (item.kind === "caveEntrance") {
     enterCave(item.entranceId);
     return;
@@ -1057,6 +1068,24 @@ function interact() {
     game.stats.health = Math.min(100, game.stats.health + 42);
     audio.craft();
     toast("TREATED · +42 HEALTH", "good");
+  }
+}
+
+function fishPond() {
+  if (!isPlaying() || game.paused || game.scare.active) return;
+  if (game.playSeconds < game.fishReadyAt) {
+    audio.error();
+    return;
+  }
+  game.fishReadyAt = game.playSeconds + 2.6;
+  audio.splash();
+  const chance = game.unlocked.spear ? 0.72 : 0.42;
+  if (Math.random() < chance) {
+    addItem("rawMeat", 1);
+    audio.pickup();
+    game.shake = Math.max(game.shake, 0.08);
+  } else {
+    audio.error();
   }
 }
 
@@ -1308,6 +1337,33 @@ function uiState() {
   };
 }
 
+function trapSpot() {
+  const dir = getForward2D();
+  const x = player.pos.x + dir.x * 1.8;
+  const z = player.pos.z + dir.y * 1.8;
+  const y = game.underground ? world.caveMaze.floorY : world.heightAt(x, z);
+  return { x, z, y };
+}
+
+function canPlaceSpikeTrap() {
+  if (game.traps.filter((t) => !t.dead).length >= 6) return false;
+  const spot = trapSpot();
+  if (!game.underground && (spot.y < 0.4 || world.slopeAt(spot.x, spot.z) > 1.4)) return false;
+  if (game.traps.some((t) => !t.dead && Math.hypot(t.x - spot.x, t.z - spot.z) < 1.3)) return false;
+  return true;
+}
+
+function placeSpikeTrap() {
+  const spot = trapSpot();
+  const mesh = makeSpikeTrap();
+  mesh.position.set(spot.x, spot.y, spot.z);
+  mesh.rotation.y = Math.random() * Math.PI;
+  mesh.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+  scene.add(mesh);
+  game.traps.push({ mesh, x: spot.x, z: spot.z, y: spot.y, dead: false });
+  audio.chop();
+}
+
 function craftItem(id) {
   const recipe = RECIPES.find((r) => r.id === id);
   if (!recipe) return;
@@ -1319,6 +1375,10 @@ function craftItem(id) {
   if (!can) {
     audio.error();
     toast("NOT ENOUGH MATERIALS", "warn");
+    return;
+  }
+  if (id === "spiketrap" && !canPlaceSpikeTrap()) {
+    audio.error();
     return;
   }
   if (id === "campfire") {
@@ -1333,7 +1393,7 @@ function craftItem(id) {
   if (id === "campfire") {
     const dir = getForward2D();
     const options = [
-      [player.pos.x + dir.x * 2.3, player.pos.z + dir.z * 2.3],
+      [player.pos.x + dir.x * 2.3, player.pos.z + dir.y * 2.3],
       [player.pos.x + 2.3, player.pos.z],
       [player.pos.x - 2.3, player.pos.z],
       [player.pos.x, player.pos.z + 2.3],
@@ -1370,6 +1430,8 @@ function craftItem(id) {
     audio.ignite();
     toast("CAMPFIRE BUILT · KEEP IT FED", "good");
     fire.light.visible = true;
+  } else if (id === "spiketrap") {
+    placeSpikeTrap();
   }
   ui.updateVitals(game.stats, game.inventory, game.equipped, game.unlocked);
   if (game.menu === "craft") ui.openCraft(uiState());
@@ -1913,6 +1975,25 @@ function updateCrawlers(dt) {
       if (Math.abs(c.knockZ) < 0.05) c.knockZ = 0;
     }
     const near = Math.hypot(player.pos.x - c.x, player.pos.z - c.z);
+    // Spike traps: a single brutal hit, then the trap is spent.
+    for (const trap of game.traps) {
+      if (trap.dead || c.dead) continue;
+      if (Math.hypot(c.x - trap.x, c.z - trap.z) > 1.35) continue;
+      trap.dead = true;
+      trap.mesh.visible = false;
+      spawnBurst(trap.x, trap.y + 0.3, trap.z, 0x8a8474, 8);
+      c.hp -= 70;
+      c.hurt = 0.25;
+      const dx = c.x - trap.x;
+      const dz = c.z - trap.z;
+      const dd = Math.hypot(dx, dz) || 1;
+      c.knockX = (dx / dd) * 2.6;
+      c.knockZ = (dz / dd) * 2.6;
+      if (c.hp <= 0) killCrawler(c);
+      else audio.crawlerHurt(near);
+      game.shake = Math.max(game.shake, 0.3);
+    }
+    if (c.dead) continue;
     c.skitterCd -= dt;
     if (c.skitterCd <= 0 && near < 26 && !c.cave) {
       c.skitterCd = 2.4 + Math.random() * 3.2;
@@ -2861,6 +2942,11 @@ function clearMonsters(fade = true) {
   game.crawlers = [];
 }
 
+function clearTraps() {
+  for (const trap of game.traps) scene.remove(trap.mesh);
+  game.traps = [];
+}
+
 function clearTenants(fade = true) {
   for (const t of game.tenants) {
     if (fade) {
@@ -3309,6 +3395,22 @@ function updatePrompt() {
   ui.setCrosshair(null);
 }
 
+function compassMarkers() {
+  const markers = [];
+  const add = (x, z, type) => {
+    const bearing = (Math.atan2(x - player.pos.x, -(z - player.pos.z)) * 180) / Math.PI;
+    markers.push({ bearing: (bearing + 360) % 360, type });
+  };
+  add(world.bunker.x, world.bunker.z, "objective");
+  for (const id of LANDMARK_ORDER) {
+    if (id === "shore" || id === "camp" || !game.discovered.has(id)) continue;
+    const lm = world.landmarks[id];
+    if (lm) add(lm.x, lm.z, "camp");
+  }
+  if (game.titan) add(game.titan.x, game.titan.z, "danger");
+  return markers;
+}
+
 function updateHud(dt) {
   game.lastHud += dt;
   game.lastObjective += dt;
@@ -3320,7 +3422,7 @@ function updateHud(dt) {
     game.lastHud = 0;
     ui.updateVitals(game.stats, game.inventory, game.equipped, game.unlocked);
     ui.setTime(game.hour, game.day, game.nightNumber);
-    ui.setCompass(player.yaw, []);
+    ui.setCompass(player.yaw, compassMarkers());
     if (game.hintText && game.playSeconds > game.hintUntil) hideHint();
   }
   if (game.lastObjective > 0.2) {

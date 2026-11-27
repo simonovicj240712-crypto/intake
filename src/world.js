@@ -17,7 +17,7 @@ import {
   makeBird,
   makeFuse,
   makeMedkit,
-} from "./models.js?v=35";
+} from "./models.js?v=38";
 
 // ---------------------------------------------------------------------------
 // Small deterministic helpers
@@ -2050,6 +2050,13 @@ export function createWorld(scene) {
     jetty.position.set(d.x, POND_LEVEL - 0.4, d.z + 9.5);
     jetty.rotation.y = 0.2;
     root.add(jetty);
+    interactables.push({
+      kind: "fishing",
+      label: "Fish the pond",
+      pos: new THREE.Vector3(d.x, POND_LEVEL + 0.3, d.z + 8.0),
+      radius: 3.8,
+      active: true,
+    });
     // Drink points around the bank.
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.3;

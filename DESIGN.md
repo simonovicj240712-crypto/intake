@@ -176,9 +176,14 @@ door will lose the bunker on night two.
 | Stone Spear | 3 wood, 1 stone, 2 fiber | 3.5 m reach, 28 damage, cannot chop |
 | Fiber Bandage | 3 fiber | +20 health |
 | Campfire | 8 wood, 10 stone | Warmth, cooking, light, Crawler repulsion |
+| Spike Trap | 2 wood, 3 stone, 1 fiber | Placed in front of the player; one 70-damage hit, then spent |
 
 Fists are always available (7 damage). The hatchet is the starting tool; the
 spear is the cave and night weapon.
+
+The pond jetty has a fishing interaction. It yields raw meat on a cooldown; a
+spear improves the chance. Fishing is the low-risk food source, while spike
+traps are the low-cost way to make a Crawler ambush one-sided.
 
 ## The loop
 

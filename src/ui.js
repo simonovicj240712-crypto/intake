@@ -8,6 +8,7 @@ function promptIconFor(text) {
   if (t.includes("TALK") || t.includes("TRADE") || t.includes("VERA") || t.includes("TOKAR")) return "trade";
   if (t.includes("MEDIC") || t.includes("HEAL") || t.includes("TREAT")) return "medkit";
   if (t.includes("DRINK") || t.includes("POND") || t.includes("WATER")) return "water";
+  if (t.includes("FISH")) return "meat";
   if (t.includes("COOK") || t.includes("MEAT")) return "cooked";
   if (t.includes("FIRE") || t.includes("WARM")) return "camp";
   if (t.includes("DOOR")) return "bunker";
@@ -52,6 +53,13 @@ export const RECIPES = [
     icon: "camp",
     desc: "Warmth, cooking, and a ring the crawlers will not cross.",
     cost: { wood: 8, stone: 10 },
+  },
+  {
+    id: "spiketrap",
+    name: "SPIKE TRAP",
+    icon: "trap",
+    desc: "A ring of stakes. One Crawler, one very bad step.",
+    cost: { wood: 2, stone: 3, fiber: 1 },
   },
 ];
 

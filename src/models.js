@@ -915,3 +915,23 @@ export function makeScareHead(kind) {
   if (kind === "brood") return makeBroodScareHead();
   return makeCrawlerScareHead();
 }
+
+export function makeSpikeTrap() {
+  const g = new THREE.Group();
+  box(0.58, 0.06, 0.58, 0x3a2a1c, 0, 0.03, 0, g);
+  for (const side of [-1, 1]) {
+    box(0.08, 0.1, 0.68, 0x2b1e14, side * 0.24, 0.07, 0, g, { rotZ: side * 0.04 });
+  }
+  for (let ix = -1; ix <= 1; ix++) {
+    for (let iz = -1; iz <= 1; iz++) {
+      if (ix === 0 && iz === 0) continue;
+      cyl(0.004, 0.028, 0.34 + Math.abs(ix * iz) * 0.08, 4, 0xb9ad92, ix * 0.15, 0.2, iz * 0.15, g, {
+        rotZ: ix * 0.25,
+        rotX: iz * -0.25,
+      });
+    }
+  }
+  cyl(0.004, 0.03, 0.42, 4, 0xb9ad92, 0, 0.25, 0, g);
+  outlineGroup(g, 1.04);
+  return g;
+}
