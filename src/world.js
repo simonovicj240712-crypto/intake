@@ -17,7 +17,7 @@ import {
   makeBird,
   makeFuse,
   makeMedkit,
-} from "./models.js?v=34";
+} from "./models.js?v=35";
 
 // ---------------------------------------------------------------------------
 // Small deterministic helpers

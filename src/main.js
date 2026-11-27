@@ -1,8 +1,8 @@
 import * as THREE from "three";
-import { createWorld } from "./world.js?v=34";
-import { UI, RECIPES, SHOP_ITEMS, BUNKER_ACTIONS } from "./ui.js?v=34";
-import { AudioEngine } from "./audio.js?v=34";
-import { makeCrawler, makeTenant, makeHatchet, makeSpear, makeBroodmother, makeScareHead, toonMat } from "./models.js?v=34";
+import { createWorld } from "./world.js?v=35";
+import { UI, RECIPES, SHOP_ITEMS, BUNKER_ACTIONS } from "./ui.js?v=35";
+import { AudioEngine } from "./audio.js?v=35";
+import { makeCrawler, makeTenant, makeHatchet, makeSpear, makeBroodmother, makeScareHead, toonMat } from "./models.js?v=35";
 
 // ---------------------------------------------------------------------------
 // Renderer
@@ -37,6 +37,7 @@ const ui = new UI(world, {
   onAdvanceDialogue: advanceDialogue,
   onOpenCraft: openCraft,
   onOpenInventory: openInventory,
+  onUseItem: useInventoryItem,
 });
 
 // ---------------------------------------------------------------------------
@@ -1126,6 +1127,42 @@ function eat() {
   }
   audio.error();
   toast("NOTHING TO EAT", "warn");
+}
+
+function useInventoryItem(id) {
+  if (!isPlaying() || game.menu !== "bag" || ui.isDialogueOpen() || game.scare.active) return;
+  const inv = game.inventory;
+  if (id === "medkit") {
+    if ((inv.medkit || 0) <= 0) return;
+    if (game.stats.health >= 100) { audio.error(); return; }
+    inv.medkit -= 1;
+    game.stats.health = Math.min(100, game.stats.health + 55);
+    audio.craft();
+  } else if (id === "bandage") {
+    if ((inv.bandage || 0) <= 0) return;
+    if (game.stats.health >= 100) { audio.error(); return; }
+    inv.bandage -= 1;
+    game.stats.health = Math.min(100, game.stats.health + 20);
+    audio.craft();
+  } else if (id === "cookedMeat") {
+    if ((inv.cookedMeat || 0) <= 0) return;
+    if (game.stats.hunger >= 100 && game.stats.health >= 100) { audio.error(); return; }
+    inv.cookedMeat -= 1;
+    game.stats.hunger = Math.min(100, game.stats.hunger + 44);
+    game.stats.health = Math.min(100, game.stats.health + 8);
+    audio.eat();
+  } else if (id === "berries") {
+    if ((inv.berries || 0) <= 0) return;
+    if (game.stats.hunger >= 100 && game.stats.thirst >= 100) { audio.error(); return; }
+    inv.berries -= 1;
+    game.stats.hunger = Math.min(100, game.stats.hunger + 12);
+    game.stats.thirst = Math.min(100, game.stats.thirst + 4);
+    audio.eat();
+  } else {
+    return;
+  }
+  ui.updateVitals(game.stats, game.inventory, game.equipped, game.unlocked);
+  ui.openInventory(uiState());
 }
 
 function heal() {

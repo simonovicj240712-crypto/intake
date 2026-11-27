@@ -1230,6 +1230,19 @@ body.scare-on #hitmarker { opacity: 0 !important; }
   font-size: 9px;
   letter-spacing: 0.06em;
 }
+button.bag-item {
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+button.bag-item:hover:not(:disabled) {
+  border-color: var(--orange);
+  background: rgba(38, 27, 17, 0.55);
+  color: var(--paper);
+}
+button.bag-item:disabled { cursor: default; }
+.bag-item.usable:not(:disabled) b { color: var(--orange-bright); }
 .bag-item .bag-icon .hud-icon { width: 18px; height: 18px; }
 .bag-item b { color: var(--paper); font-size: 12px; }
 .bag-item.empty { opacity: 0.3; }

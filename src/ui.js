@@ -339,6 +339,10 @@ export class UI {
       e.stopPropagation();
       this.cb.onOpenInventory && this.cb.onOpenInventory();
     });
+    this.el.bagGrid.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-use]");
+      if (btn && !btn.disabled && this.cb.onUseItem) this.cb.onUseItem(btn.dataset.use);
+    });
     this.el.dialogue.addEventListener("click", () => {
       if (this.cb.onAdvanceDialogue) this.cb.onAdvanceDialogue();
     });
@@ -775,13 +779,17 @@ export class UI {
   // -----------------------------------------------------------------------
 
   openInventory(state) {
+    const usable = new Set(["medkit", "bandage", "cookedMeat", "berries"]);
     this.el.bagGrid.innerHTML = BAG_KEYS.map((key) => {
       const n = state.inventory[key] ?? 0;
-      return `<div class="bag-item${n > 0 ? "" : " empty"}">
+      const isUsable = usable.has(key);
+      const tag = isUsable ? "button" : "div";
+      const attrs = isUsable ? ` type="button" data-use="${key}" ${n > 0 ? "" : "disabled"}` : "";
+      return `<${tag} class="bag-item${n > 0 ? "" : " empty"}${isUsable ? " usable" : ""}"${attrs}>
         <div class="bag-icon">${ICON(INVENTORY_ICONS[key] || key)}</div>
         <span>${RESOURCE_NAMES[key] || key.toUpperCase()}</span>
         <b>${n}</b>
-      </div>`;
+      </${tag}>`;
     }).join("");
     const equipped = state.equipped || "fists";
     this.el.bagGear.innerHTML = `<div class="bag-equipped">

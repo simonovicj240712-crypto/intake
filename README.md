@@ -66,7 +66,8 @@ Survive three nights and the community sees another morning.
 - **Tasks** — a small icon task list tells you what the bunker needs: patch the
   door, clear the vent, close the door at night, or get back to the surface.
 - **Craft and Inventory buttons** — the HUD has clickable buttons for crafting
-  and your pack, alongside **TAB** and **I**.
+  and your pack, alongside **TAB** and **I**. In the inventory, click medkits,
+  bandages, cooked meat, or berries to use them.
 - **The Broodmother hunts in stages.** Outside she stalks at the edge of your
   light, holds still in a direct flashlight beam, then rears up and charges. A
   charge can outrun you. Sidestep it. She cannot be killed.
